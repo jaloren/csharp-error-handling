@@ -240,10 +240,42 @@ domain added. No error shape fits every domain
 
 ```csharp
 public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized /* , every other domain's errors */);
-public union GetUser(User, AppError);
+public union GetUserResult(User, AppError);
 ```
 
-## 9. `Result<T, E>`: avoid as the general return type
+## 9. Use an enum case for statuses that carry no data
+
+When the outcomes are a short list of names with nothing attached, an enum case says each one in a
+word, like a set of status codes that reads as English. It works for failures and for successes
+([`Statuses.cs`](../src/ErrorHandling.Patterns/Statuses/Statuses.cs)):
+
+```csharp
+public enum SignInRejected { WrongPassword, Locked, Disabled, PasswordExpired }
+public union SignInResult(Session, SignInRejected, Failure);
+
+public enum Synced { Created, Updated, Unchanged }
+public union SyncUserResult(Synced, Failure);
+```
+
+A record per reason would say the same thing with four types and no data in any of them. Match the
+values that need their own handling, then take the rest as the enum type:
+
+```csharp
+return result switch
+{
+    Session s => $"signed in {s.UserId}",
+    SignInRejected.Locked => "account locked; contact support",
+    SignInRejected reason => $"sign-in rejected: {reason}",
+    Failure f => f.Message(),
+};
+```
+
+The `SignInRejected reason` arm covers every value the enum can hold, so the switch compiles without
+warnings. Listing each value instead raises CS8524, because an enum can hold values it doesn't name,
+and a new enum value doesn't break the build the way a new record case does. Use a record case once
+an outcome needs data, such as the time a lock expires.
+
+## 10. `Result<T, E>`: avoid as the general return type
 
 A generic `Result<T, E>` with `Ok<T>` and `Err<E>` cases works in C# 15
 ([`Result.cs`](../src/ErrorHandling.Patterns/ResultWrapper/Result.cs)), but as the return type of

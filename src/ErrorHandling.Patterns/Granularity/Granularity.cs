@@ -9,13 +9,13 @@ namespace ErrorHandling.Patterns.Granularity;
 /// <summary>Precise: every error kind is its own case.</summary>
 public static class Precise
 {
-    public union GetUser(User, UserNotFound, TimedOut, Unavailable, Unauthorized);
+    public union GetUserResult(User, UserNotFound, TimedOut, Unavailable, Unauthorized);
 
-    public union ChangeEmail(User, UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);
+    public union ChangeEmailResult(User, UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);
 
     // One arm per case at every boundary, and every infrastructure case added to the system adds
     // an arm to every widening switch.
-    public static ChangeEmail Widen(GetUser result) => result switch
+    public static ChangeEmailResult Widen(GetUserResult result) => result switch
     {
         User u => u,
         UserNotFound e => e,
@@ -52,19 +52,19 @@ public static class Shared
 {
     public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);
 
-    public union GetUser(User, AppError);
+    public union GetUserResult(User, AppError);
 
-    public union ChangeEmail(User, AppError);
+    public union ChangeEmailResult(User, AppError);
 
     // Propagation needs no widening.
-    public static ChangeEmail Widen(GetUser result) => result switch
+    public static ChangeEmailResult Widen(GetUserResult result) => result switch
     {
         User u => u,
         AppError e => e,
     };
 
     // A caller that matches error kinds must handle EmailTaken, which a lookup never returns.
-    public static string Describe(GetUser result) => result switch
+    public static string Describe(GetUserResult result) => result switch
     {
         User u => $"found {u.Id}",
         AppError { Value: UserNotFound e } => e.Message,
