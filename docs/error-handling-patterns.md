@@ -9,7 +9,7 @@ behave, and the findings cited below, are in the [unions reference](unions.md).
 Verdicts: **adopt** is the default for new code, **avoid** has a better alternative here, and
 **open** needs a decision.
 
-## Scope
+## 1. Scope
 
 1. The code lives in one repository with one root solution. Its assemblies are consumed only by
    each other, so a union gaining a case may break the build; that is the desired outcome.
@@ -17,7 +17,7 @@ Verdicts: **adopt** is the default for new code, **avoid** has a better alternat
    subprocesses, and retries through Polly. The examples use a small user store only to have
    something concrete to fail.
 
-## What is a value and what is thrown
+## 2. What is a value and what is thrown
 
 | Category | Examples | Handling |
 |---|---|---|
@@ -31,9 +31,9 @@ Verdicts: **adopt** is the default for new code, **avoid** has a better alternat
 Cancellation stays an exception because ASP.NET Core, hosted services, Polly and every awaited BCL
 API signal it by throwing; converting it to a value would mean catching it at every await.
 
-## Shaping results
+## 3. Shaping results
 
-### Flat result union per operation: adopt
+### 3.1 Flat result union per operation: adopt
 
 Each operation returns one union whose cases are its success type, its domain errors and a shared
 `Failure` ([`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)):
@@ -46,7 +46,7 @@ public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 The signature lists every outcome, a caller matches one level deep, and a new case breaks every
 switch that misses it.
 
-### `Result<T, E>` wrapper: avoid as a general type
+### 3.2 `Result<T, E>` wrapper: avoid as a general type
 
 A generic `Result<T, E>(Ok<T>, Err<E>)` over a per-operation error union
 ([`Result.cs`](../src/ErrorHandling.Patterns/ResultWrapper/Result.cs)) works, with user-defined
@@ -78,7 +78,7 @@ A `Result` earns its place in one situation: a long pipeline of fallible steps t
 type, such as a parser or a validation chain, where `Bind` replaces a run of early returns. Write it
 as a helper local to that pipeline rather than a repository-wide type.
 
-### Error granularity: open
+### 3.3 Error granularity: open
 
 The same lookup at three granularities is in
 [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs):
@@ -93,16 +93,16 @@ The same lookup at three granularities is in
 The hybrid is the leading option: domain errors are what callers branch on, so mapping them is real
 work, while infrastructure failures mostly pass upward. The rest of this page uses it.
 
-### Error contracts: adopt
+### 3.4 Error contracts: adopt
 
 Every error case is a record implementing `IError` (`Code`, `Message`); a retryable one implements
 `ITransient`, which adds `RetryAfter`. `Failure` is a union of the shared infrastructure cases
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs)). The interfaces are what code generic
 over every union reads.
 
-## Working with results
+## 4. Working with results
 
-### Union extension members: adopt
+### 4.1 Union extension members: adopt
 
 C# 14 extension members on any `IUnion` answer cross-cutting questions without knowing a union's
 cases: `IsError`, `Error`, `IsTransient`, `RetryAfter`, `IsDefault`, `EnsureInitialized()` and
@@ -116,7 +116,7 @@ Two traps the file handles:
    whenever its own is: `result.Expect<GetUserResult, User>()`. `Expect<T>` therefore lives in a
    non-generic `extension(IUnion)` block, which boxes the union.
 
-### Propagation by early return: adopt
+### 4.2 Propagation by early return: adopt
 
 ```csharp
 var got = await store.GetUser(id, ct);
@@ -132,14 +132,14 @@ if (got is not User user)
 unions have different success types, the source's success arm is unreachable after the `is not`
 test and throws `UnreachableException`.
 
-### Async: adopt as is
+### 4.3 Async: adopt as is
 
 `Task<TUnion>` and `ValueTask<TUnion>` need no helpers: `return x;` in an async method converts `x`
 to the union. `Task<A>` never converts to `Task<B>`, so await before widening.
 
-## Boundaries
+## 5. Boundaries
 
-### Adapters turn exceptions into values: adopt
+### 5.1 Adapters turn exceptions into values: adopt
 
 An adapter around code we don't own is the one place its exceptions become values, each through a
 catch filter that names exactly what it converts
@@ -158,15 +158,15 @@ subprocess, which already reports failure as data: a non-zero exit is `ExitedWit
 stderr, a missing binary (`Win32Exception`) is `CouldNotStart`, and the runner's own deadline is
 `ProcessTimedOut`. The caller's cancellation kills the process tree and rethrows.
 
-### Escalation with `Expect<T>()`: adopt at the top only
+### 5.2 Escalation with `Expect<T>()`: adopt at the top only
 
 Where nothing can handle an error, such as startup or a one-shot CLI command,
 `result.Expect<User>()` returns the success case or throws `UnhandledErrorException` carrying the
 `IError`. Anywhere a caller could still act, match instead.
 
-## Consumers
+## 6. Consumers
 
-### Polly retries on values: adopt
+### 6.1 Polly retries on values: adopt
 
 `RetryPipelines.RetryTransient<TUnion>()`
 ([`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs)) builds one
@@ -174,7 +174,7 @@ pipeline for any union: `ShouldHandle` is `HandleResult(r => r.IsTransient)` and
 `RetryAfter`, falling back to exponential backoff. It does not retry exceptions, which here are bugs
 or cancellation.
 
-### HTTP mapping per endpoint: adopt
+### 6.2 HTTP mapping per endpoint: adopt
 
 Each result union maps to an `IResult` with an exhaustive switch, and `Failure` maps once for every
 endpoint: `TimedOut` 504, `Unavailable` 503, `Unauthorized` 502, since a dependency rejecting our
@@ -185,30 +185,30 @@ ProblemDetails with the error's `Code` as an extension.
 Never return a result union from an endpoint directly. ASP.NET Core serializes only the active case,
 with status 200, so an error would reach the client as a success.
 
-### Worker dispositions: adopt
+### 6.3 Worker dispositions: adopt
 
 A queue worker turns a result into a `Disposition(Ack, RetryLater, DeadLetter)`
 ([`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs)):
 success acks, a domain error dead-letters because redelivery cannot change it, and a transient
 `Failure` retries after its `RetryAfter`.
 
-## Inputs and defaults
+## 7. Inputs and defaults
 
-### Validation collects every problem: adopt
+### 7.1 Validation collects every problem: adopt
 
 Input validation returns `ValidateResult(NewUser, Invalid)`, where `Invalid` lists every
 `FieldError` found rather than the first
 ([`Validation.cs`](../src/ErrorHandling.Patterns/Validation/Validation.cs)).
 
-### Default-union guards: adopt at entry points
+### 7.2 Default-union guards: adopt at entry points
 
 `default(TUnion)` holds no case, and an exhaustive switch over it throws `SwitchExpressionException`
 without any compiler warning (unions finding 9). Call `EnsureInitialized()` where a default can
 enter: a field, an array element, a deserialized payload.
 
-## Open questions
+## 8. Open questions
 
-1. **Error granularity.** Hybrid, precise or shared, as compared above.
+1. **Error granularity.** Hybrid, precise or shared, as compared in [3.3](#33-error-granularity-open).
 2. **Error payload.** Whether `Code` and `Message` are enough or cases carry structured context
    for logs and ProblemDetails.
 3. **Switch-statement ban.** Switch statements over unions are never checked for exhaustiveness

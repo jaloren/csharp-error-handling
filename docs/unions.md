@@ -118,7 +118,7 @@ the LDM notes or by a language-team member; **[C# rule]** is an existing languag
    analyzer enforces the ban yet.
 3. Code where a `default` union can enter (fields, arrays, generic `default`, deserialization) calls
    `EnsureInitialized()`, since finding 9 shows the compiler misses it; see
-   [default-union guards](error-handling-patterns.md#default-union-guards-adopt-at-entry-points).
+   [default-union guards](error-handling-patterns.md#72-default-union-guards-adopt-at-entry-points).
 
 ## Running the probes
 
