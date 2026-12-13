@@ -1,5 +1,9 @@
 <Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ErrorHandling.Patterns/ErrorHandling.Patterns.csproj" />
+  </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/ErrorHandling.Patterns.Tests/ErrorHandling.Patterns.Tests.csproj" />
     <Project Path="tests/UnionSemantics.Tests/UnionSemantics.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- A switch expression that misses a union case, or its null case, breaks the build
+         (see docs/unions.md#guardrails). -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8655</WarningsAsErrors>
+  </PropertyGroup>
+</Project>

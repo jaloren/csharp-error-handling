@@ -1,0 +1,71 @@
+using ErrorHandling.Patterns.Errors;
+using ErrorHandling.Patterns.Users;
+
+namespace ErrorHandling.Patterns.Granularity;
+
+// The same lookup modeled at three granularities. Users.cs uses the hybrid: precise domain cases
+// plus one Failure case.
+
+/// <summary>Precise: every error kind is its own case.</summary>
+public static class Precise
+{
+    public union GetUser(User, UserNotFound, TimedOut, Unavailable, Unauthorized);
+
+    public union ChangeEmail(User, UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);
+
+    // One arm per case at every boundary, and every infrastructure case added to the system adds
+    // an arm to every widening switch.
+    public static ChangeEmail Widen(GetUser result) => result switch
+    {
+        User u => u,
+        UserNotFound e => e,
+        TimedOut e => e,
+        Unavailable e => e,
+        Unauthorized e => e,
+    };
+}
+
+/// <summary>Hybrid: domain cases are precise, infrastructure failures travel as one case.</summary>
+public static class Hybrid
+{
+    public static ChangeEmailResult Widen(GetUserResult result) => result switch
+    {
+        User u => u,
+        UserNotFound e => e,
+        Failure f => f,
+    };
+
+    /// <summary>A caller that only cares whether the lookup worked handles Failure as a whole.</summary>
+    public static string Describe(GetUserResult result) => result switch
+    {
+        User u => $"found {u.Id}",
+        UserNotFound e => e.Message,
+        Failure f => f.Error!.Message,
+    };
+}
+
+/// <summary>Shared: one error union for the whole application.</summary>
+public static class Shared
+{
+    public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);
+
+    public union GetUser(User, AppError);
+
+    public union ChangeEmail(User, AppError);
+
+    // Propagation needs no widening.
+    public static ChangeEmail Widen(GetUser result) => result switch
+    {
+        User u => u,
+        AppError e => e,
+    };
+
+    // A caller that matches error kinds must handle EmailTaken, which a lookup never returns.
+    public static string Describe(GetUser result) => result switch
+    {
+        User u => $"found {u.Id}",
+        AppError { Value: UserNotFound e } => e.Message,
+        AppError { Value: EmailTaken } => throw new InvalidOperationException("a lookup cannot return EmailTaken"),
+        AppError e => e.Error!.Message,
+    };
+}

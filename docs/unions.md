@@ -1,37 +1,12 @@
-# Errors as values with C# 15 unions
+# C# 15 unions reference
 
-Errors a caller can handle are union values; code throws only when nothing can handle the error.
-Every claim below about compiler behavior is pinned by a probe in
-[`tests/UnionSemantics.Tests/Probes`](tests/UnionSemantics.Tests/Probes) (see
-[Running the probes](#running-the-probes)).
+How C# 15 `union` types behave in SDK 11.0.100, why, and the guardrails they need. Every behavior
+below is pinned by a probe in
+[`tests/UnionSemantics.Tests/Probes`](../tests/UnionSemantics.Tests/Probes) (see
+[Running the probes](#running-the-probes)). How this repo uses unions for errors is in
+[Error-handling patterns](error-handling-patterns.md).
 
-## Scope
-
-1. The code lives in one repository with one root solution. Its assemblies are consumed only by
-   each other, so a union gaining a case may break the build; that is the desired outcome.
-2. The design is general-purpose and must serve REST APIs, background workers, code that launches
-   subprocesses, and retries through Polly.
-
-## What is a value and what is thrown
-
-| Category | Examples | Handling |
-|---|---|---|
-| Domain or business failure | not found, conflict, validation, rule violated | Value |
-| Transient infrastructure failure | timeout, 503, connection reset, lock contention | Value, so Polly can retry on it |
-| Permanent infrastructure failure | 401 from a downstream service, missing binary, bad runtime config | Value at the adapter, usually escalated by the caller |
-| Bug or broken invariant | null where none is possible, an impossible state | Thrown |
-| Process-fatal condition | out of memory, stack overflow, missing startup config | Thrown, or fail fast |
-| Cancellation | `OperationCanceledException` | Thrown |
-
-Cancellation stays an exception because ASP.NET Core, hosted services, Polly and every awaited
-BCL API signal it by throwing; converting it to a value would mean catching it at every await.
-
-Polly v8 retries on returned values as well as exceptions
-(`ShouldHandle = new PredicateBuilder<TResult>().HandleResult(r => ...)`). A subprocess reports
-failure through its exit code, stderr and timeouts; only a failure to start (`Win32Exception`),
-which the adapter converts, or cancellation arrives as an exception.
-
-## How C# 15 unions behave
+## Behavior
 
 A declaration such as `public union Pet(Cat, Dog);` lowers to a struct marked `[Union]` that
 implements `System.Runtime.CompilerServices.IUnion`, has one constructor per case type, and stores
@@ -135,27 +110,7 @@ the LDM notes or by a language-team member; **[C# rule]** is an existing languag
      overlapping a reference field with value fields, so every union would grow with its largest
      cases.
 
-## Shape of success and failure
-
-A `Result<T, E>` whose `E` is a per-operation error union is itself a union nested in a union.
-Both a flat union and a `Result` therefore pay the same widening cost at every call boundary where
-the caller's cases differ from the callee's.
-
-| | Flat union with success as a case | `Result<T, E>` with an error union |
-|---|---|---|
-| Declaration | `union PlaceOrderResult(Order, OutOfStock, CustomerNotFound)` | `union PlaceOrderError(OutOfStock, CustomerNotFound)` plus a shared `Result<T, E>(Ok<T>, Err<E>)` |
-| Matching | one level: `OutOfStock e => …` | two levels: `Err<PlaceOrderError>(OutOfStock e) => …` |
-| Returning an error | `return new OutOfStock(…);` | `return (PlaceOrderError)new OutOfStock(…);` (finding 14) |
-| Generic "is it a failure / transient?" | `where U : IUnion` and marker interfaces on case records (finding 12) | same, or `is Err<E>` |
-| Generic `Bind`/`Map` | not expressible: nothing marks which case is success | expressible |
-| Widening between operations | hand-written switch | hand-written switch on `E` |
-| Familiarity to C# developers | ordinary pattern matching | a functional idiom that divides the C# community |
-
-The recommended shape is the flat union. Finding 12 gives it the cross-cutting checks that Polly,
-HTTP mapping and worker retry decisions need, and the `Result` wrapper's remaining advantage,
-generic `Bind`/`Map`, does not outweigh a second pattern level and a cast on every error return.
-
-## Guardrails any design needs
+## Guardrails
 
 1. `Directory.Build.props` sets `<WarningsAsErrors>CS8509;CS8655</WarningsAsErrors>`, so a missing
    case breaks the build.
@@ -163,22 +118,6 @@ generic `Bind`/`Map`, does not outweigh a second pattern level and a cast on eve
    Enforcing the ban needs an analyzer.
 3. Code that can produce a `default` union (fields, arrays, generic `default`, deserialization)
    needs a plan, since finding 9 shows the compiler misses it.
-
-## Open questions
-
-1. **Error granularity.** Precise per-operation unions need a widening switch at every boundary,
-   which grows with callers × callees. One shared error union needs no widening but forces
-   callers to handle kinds that cannot occur. The leading option is a hybrid: precise domain cases
-   plus one shared `Failure` union for infrastructure and cross-cutting kinds, embedded as a single
-   case, as in `union PlaceOrderResult(Order, OutOfStock, CustomerNotFound, Failure)`. A `Failure`
-   then propagates in one line, `if (r is Failure f) return f;`, and only domain cases need mapping.
-2. **Chaining.** Early returns or helpers for a sequence of fallible calls.
-3. **Async.** Whether `Task<U>` / `ValueTask<U>` needs any helpers.
-4. **Exceptions from code we don't own.** Where BCL, EF, HttpClient and process exceptions become
-   values.
-5. **Error payload.** What each case carries: code, message, structured context.
-6. **Performance.** Whether boxing of value-type cases matters anywhere.
-7. **Prototype layout.** Which projects and tests demonstrate the design.
 
 ## Running the probes
 
