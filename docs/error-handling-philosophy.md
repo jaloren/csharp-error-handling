@@ -60,8 +60,8 @@ Use the simplest mechanism that still makes the failure impossible to overlook.
 1. **Absence is a nullable return.** A lookup whose only failure is "not there" returns a nullable
    value, because that is the C# convention for absent data. Nullable warnings are build errors in
    this repository, so a caller cannot use the result unchecked.
-2. **`bool TryX(out T)` is for API reasons only,** such as a framework contract that requires a
-   `TryParse`. Performance alone is not a reason; allocation is measured before it is optimized.
+2. **Use a try-method only when an API calls for one,** such as a framework that expects a
+   `TryParse`. Choosing one for speed is premature optimization.
 3. **An object that records its first failure suits writers, builders and parsers.** Later calls do
    nothing and the failure is reported once at the end. It fits where the calls are alike and
    skipping the rest after a failure is harmless, never where steps have side effects.
