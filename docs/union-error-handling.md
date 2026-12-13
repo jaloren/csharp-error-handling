@@ -88,6 +88,35 @@ caller lacks. When the two unions have different success types, the source's suc
 unreachable after the `is not` test and throws `UnreachableException`. In async code, await before
 widening, since `Task<A>` never converts to `Task<B>`.
 
+When several places widen the same union into the same caller's union, and both succeed with the same
+type, the switch can live on the target union as an implicit operator, so each call site returns the
+callee's result directly:
+
+```csharp
+public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure)
+{
+    public static implicit operator ChangeEmailResult(GetUserResult result) => result switch
+    {
+        User u => u,
+        UserNotFound e => e,
+        Failure f => f,
+    };
+}
+
+var got = await store.GetUser(id, ct);
+if (got is not User user)
+{
+    return got;   // widened by the operator
+}
+```
+
+The operator applies at `return` in ordinary and async methods and at assignment, and its switch is
+still checked: a case added to `GetUserResult` breaks the build until the operator handles it
+(probes p22, p22b). The cost is that the mapping is no longer visible where the error is passed up,
+and the target union carries one operator per union that widens into it. When the success types
+differ, keep the explicit `Widen`: the operator would have to throw for the source's success case,
+and an implicit conversion that can throw is a trap.
+
 ## 4. Reach into `Failure` deliberately
 
 Failures sit one level down, inside `Failure`. Each is still its own type, but code that forgets the

@@ -49,6 +49,10 @@ public class UnionSemanticsTests
         // survive union conversion, nesting and widening, and break record equality unless
         // Equals is written by hand.
         { "p21_caller_info", None, "404 missing GetUser:24\n504 SELECT users GetUser p21_caller_info.cs:25\nTrue\nFalse", null },
+        // A user-defined implicit operator on the target union widens another union at `return`,
+        // in async methods and at assignment, and its switch stays exhaustiveness-checked.
+        { "p22_implicit_widen", None, "UserNotFound { Id = x }\nTrue\nUserNotFound { Id = x }\nUserNotFound { Id = x }", null },
+        { "p22b_implicit_widen_missing_case", ["CS8509"], "UserNotFound { Id = x }\nTrue\nUserNotFound { Id = x }\nUserNotFound { Id = x }", null },
     };
 
     [Theory]
