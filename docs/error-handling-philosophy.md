@@ -25,9 +25,9 @@ beliefs worse than something else.
    reported, as with a command-line tool that exits with an error code. Since the system keeps
    running after a failure, a failed operation must not leave shared data half-changed; there is no
    restart to wipe it clean.
-5. **Work with C# as it is.** The language has holes: a caller can ignore a returned union, or take
-   the success case with `is` and never look at the rest. Those are accepted as the nature of the
-   platform, like Go's ignorable `err`, rather than fought with heavy tooling.
+5. **Work with the language, not against it.** C# cannot stop a caller who is determined to skip a
+   failure. We accept that gap rather than build heavy tooling to close it, and rely on clear
+   designs and code review to keep it rare.
 
 ## 2. Judgment over rules
 
@@ -68,9 +68,8 @@ Context decides most questions, so the patterns give examples and reasons rather
    `IParsable<T>` requires a static `TryParse`. Performance alone is not a reason; allocation is
    measured before it is optimized.
 3. **An object that records the first failure suits writers, builders and parsers.** It turns later
-   calls into no-ops and reports once at the end, as in Rob Pike's
-   [Errors are values](https://go.dev/blog/errors-are-values). It fits where the calls are alike and
-   skipping the rest after a failure is harmless, never where steps have side effects.
+   calls into no-ops and reports once at the end. It fits where the calls are alike and skipping the
+   rest after a failure is harmless, never where steps have side effects.
 4. **No failure kind always throws.** Each adapter around code we don't own decides, in its context,
    whether a failure becomes a value some caller can act on or keeps throwing because nothing can.
 5. **`Result<T, E>` is a local helper, not the return type of every operation.** It earns its place
