@@ -1,17 +1,16 @@
-# Error handling with unions
+# Error-handling patterns
 
-An operation that can fail in ways its caller can act on returns those failures as values: a union
-of its success type, its domain errors, and `Failure`, a union of infrastructure failures such as
-timeouts and unavailable dependencies. Only bugs, process-fatal conditions and cancellation throw.
-The compiler then checks that every caller handles every outcome.
+These patterns apply the [error-handling philosophy](error-handling-philosophy.md), which wins where
+they disagree. An operation that can fail in ways its caller can act on returns those failures as
+values, using the simplest mechanism that keeps them impossible to overlook. Only bugs,
+process-fatal conditions and cancellation throw.
 
-Each section below shows a bad way and a good way to handle one kind of error. The good code follows
+Each section below shows a bad way and a good way to handle one kind of error. When an operation can
+fail in several ways its callers tell apart, the examples return a union; how to shape and work with
+those is in [error handling with unions](union-error-handling.md). The good code follows
 [`src/ErrorHandling.Patterns`](../src/ErrorHandling.Patterns), tested in
 [`tests/ErrorHandling.Patterns.Tests`](../tests/ErrorHandling.Patterns.Tests); the examples use a small
-user store only to have something concrete to fail. Why errors are handled this way is in the
-[error-handling philosophy](error-handling-philosophy.md), which wins where this page disagrees. How
-unions themselves behave, including the numbered findings cited below, is in the
-[unions reference](unions.md).
+user store only to have something concrete to fail.
 
 ## 1. Return expected failures; don't throw them
 
@@ -43,12 +42,53 @@ public async Task<GetUserResult> GetUser(string id, CancellationToken ct)
 }
 ```
 
-The signature lists every outcome, and a caller's switch that skips `UserNotFound` does not compile.
-Each error is a record implementing `IError` (a `Code` and a `Message`); one worth retrying
-implements `ITransient`, which adds `RetryAfter`
-([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs)).
+The signature lists every outcome, including the database failing, and a caller that ignores
+`UserNotFound` does not compile.
 
-## 2. Throw for bugs; don't return them
+## 2. Pick the simplest mechanism that keeps failure visible
+
+A union earns its ceremony when an operation can fail in several ways a caller tells apart. When
+there is less to say, say less.
+
+Bad:
+
+```csharp
+public sealed record CacheMiss;
+public union CacheLookup(User, CacheMiss);   // a whole type to say "not there"
+```
+
+Good:
+
+```csharp
+public User? Find(string id);   // absence is the only outcome; nullable warnings are build errors here
+
+if (cache.Find(id) is { } user) { … }
+```
+
+A synchronous operation with one way to fail, where the caller needs no reason, fits a try-method:
+
+```csharp
+if (!Port.TryParse(text, out var port))
+{
+    return new Invalid([new FieldError("port", "is not a port number")]);
+}
+```
+
+A run of similar steps, where skipping the rest after a failure is harmless, fits an object that
+remembers its first failure and reports it once:
+
+```csharp
+var report = new ReportWriter(stream);
+report.WriteHeader(header);   // after a failure, later writes do nothing
+report.WriteRows(rows);
+report.WriteFooter(footer);
+return report.Complete();     // Written, or the first WriteFailed
+```
+
+Reach for a union once a caller needs the reason, there is more than one way to fail, or the
+operation is async.
+
+## 3. Throw for bugs; don't return them
 
 Bad:
 
@@ -73,7 +113,7 @@ A value is for an outcome some caller can act on. A response the API never docum
 client is wrong, and no caller can fix that
 ([`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs)).
 
-## 3. Convert exceptions narrowly, in the adapter
+## 4. Convert exceptions narrowly, in the adapter
 
 Bad:
 
@@ -112,7 +152,7 @@ around code we don't own catches at all. A subprocess needs even less: it report
 exit code, so [`ProcessRunner.cs`](../src/ErrorHandling.Patterns/Boundaries/ProcessRunner.cs) catches
 only the `Win32Exception` for a binary that won't start.
 
-## 4. Let cancellation throw
+## 5. Let cancellation throw
 
 Bad:
 
@@ -125,44 +165,23 @@ catch (OperationCanceledException)
 
 The caller asked to stop, and gets back a transient failure that a retry policy will happily retry.
 
-Good: filter on the caller's token, as in section 3, so only a timeout the caller did not request
+Good: filter on the caller's token, as in section 4, so only a timeout the caller did not request
 becomes `TimedOut`. Cancellation stays an exception because ASP.NET Core, hosted services, Polly and
 every awaited BCL API signal it by throwing.
 
-## 5. Handle every case that matters; discard only by decision
+## 6. Handle every outcome that matters; ignore one only by decision
 
 Bad:
 
 ```csharp
-return result switch
-{
-    User u => TypedResults.Ok(u),
-    UserNotFound e => Problem(StatusCodes.Status404NotFound, e),
-    _ => Problem(StatusCodes.Status500InternalServerError),
-};
+var user = (await store.GetUser(id, ct)).Value as User;
+Send(user!.Email);   // a missing user or a database failure becomes a NullReferenceException later
 ```
 
-Every error here needs its own response, yet when `EmailTaken` joins the union it silently becomes a
-500. The `_` arm switched off the check that would have flagged it. A `switch` statement does the
-same, because the compiler never checks it for exhaustiveness (unions finding 8).
-
-Good:
-
-```csharp
-return result switch
-{
-    User user => TypedResults.Ok(user),
-    UserNotFound e => Problem(StatusCodes.Status404NotFound, e),
-    EmailTaken e => Problem(StatusCodes.Status409Conflict, e),
-    Failure f => f.ToHttp(),
-};
-```
-
-A switch expression with one arm per case. [`Directory.Build.props`](../Directory.Build.props) makes
-a missed case a build error, so adding a case lists every place that must decide what it means.
-
-A discard arm is right where every unlisted case, including ones added later, needs no handling, and
-the same holds for taking the success case with `is` and doing nothing otherwise:
+Good: when every outcome matters, handle each one, so a new outcome breaks the build until someone
+decides what it means; for unions that is an exhaustive switch expression
+([unions, section 2](union-error-handling.md#2-switch-with-expressions-and-discard-only-by-decision)).
+When only success matters, say so in the code:
 
 ```csharp
 if (await cache.Lookup(id, ct) is User user)
@@ -171,7 +190,47 @@ if (await cache.Lookup(id, ct) is User user)
 }
 ```
 
-## 6. Pass errors up with a widening switch
+## 7. Handle errors where they happen
+
+Bad:
+
+```csharp
+var cached = await cache.GetUser(id, ct);
+if (cached is not User user)
+{
+    return Widen(cached);   // a cache outage becomes every caller's problem
+}
+```
+
+This layer knows the cache is only a shortcut, so it is the one place that can decide a cache failure
+doesn't matter. Passing it up makes every caller above learn about a cache it never asked for.
+
+Good:
+
+```csharp
+var cached = await cache.GetUser(id, ct);
+if (cached is User hit)
+{
+    return hit;
+}
+
+if (cached.Error is { } error)
+{
+    logger.LogWarning("User cache failed, reading the store: {Code} {Message}", error.Code, error.Message);
+}
+
+return await store.GetUser(id, ct);   // a miss or a cache failure both mean: ask the source of truth
+```
+
+The layer recovers, and records why where it decided, under its own logging category. When a layer
+cannot recover, it can still restate the failure in its own terms so callers above see their
+domain, not its dependencies:
+
+```csharp
+UserNotFound e => new RecipientUnknown(e.Id),   // a mailer's caller thinks in recipients, not users
+```
+
+## 8. Pass up only what this layer can't handle
 
 Bad:
 
@@ -189,58 +248,27 @@ Good:
 var got = await store.GetUser(id, ct);
 if (got is not User user)
 {
-    return Widen(got);
+    return Widen(got);   // the caller's union, same errors
 }
-
-static ChangeEmailResult Widen(GetUserResult result) => result switch
-{
-    User u => u,
-    UserNotFound e => e,
-    Failure f => f,
-};
 ```
 
-No union converts to another (unions finding 5), so passing a callee's errors to a caller takes a
-switch. All of `Failure` passes in one arm, and the switch stops compiling when the callee gains a
-case the caller lacks ([`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)). In async code,
-await before widening, since `Task<A>` never converts to `Task<B>`.
+Changing an email cannot proceed without the user and has no better answer than its caller, so it
+returns the failure as a value
+([unions, section 3](union-error-handling.md#3-widen-to-pass-errors-up)).
 
-## 7. Reach into `Failure` deliberately
+## 9. Map every outcome at the edge
 
-Failures sit one level down, inside `Failure`. Each is still its own type, but code that forgets the
-nesting goes wrong.
-
-Bad:
-
-```csharp
-if (result.Value is ITransient) { … }       // always false: Value holds the Failure, not the TimedOut
-var text = result switch { TimedOut t => … }; // error CS8121: Value never holds a TimedOut directly
-return new TimedOut("GET users");            // error CS0029: conversions don't chain
-```
-
-Good:
-
-```csharp
-if (result.IsTransient) { … }                    // the extension looks inside nested unions
-var text = result switch { Failure { Value: TimedOut t } => …, … };
-return (Failure)new TimedOut("GET users");
-```
-
-The `IsTransient`, `RetryAfter` and `Error` extension members work on every union and unwrap
-`Failure` for you ([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)).
-Matching a specific failure still takes the `Failure { Value: … }` pattern, and the compiler checks
-exhaustiveness through it (unions findings 2–4).
-
-## 8. Map unions to responses at the HTTP edge
+At an HTTP endpoint, each outcome becomes a status code: not found 404, conflict 409, a timed-out
+dependency 504, an unavailable one 503, and a dependency rejecting our credentials 502, since that is
+not the caller's fault
+([`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs)). Errors become
+ProblemDetails carrying their `Code`.
 
 Bad:
 
 ```csharp
 app.MapGet("/users/{id}", (string id, IUserStore store, CancellationToken ct) => store.GetUser(id, ct));
 ```
-
-ASP.NET Core serializes whichever case the union holds, with status 200, so a missing user reaches
-the client as a successful response with an error body.
 
 Good:
 
@@ -249,11 +277,10 @@ app.MapGet("/users/{id}", async (string id, IUserStore store, CancellationToken 
     (await store.GetUser(id, ct)).ToHttp());
 ```
 
-`ToHttp` is the exhaustive switch from section 5. `Failure` maps once for every endpoint: `TimedOut`
-to 504, `Unavailable` to 503, and `Unauthorized` to 502, since a dependency rejecting our credentials
-is not the caller's fault ([`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs)).
+Returning the result directly sends a missing user to the client as a 200
+([unions, section 6](union-error-handling.md#6-never-return-a-union-from-an-endpoint)).
 
-## 9. Retry transient values, not exceptions
+## 10. Retry transient values, not exceptions
 
 Bad:
 
@@ -274,23 +301,71 @@ DelayGenerator = args => ValueTask.FromResult(
     args.Outcome.Exception is null ? args.Outcome.Result!.RetryAfter : null),
 ```
 
-One pipeline serves every union: it retries while the result is `ITransient`, waits for the error's
-`RetryAfter` when it has one, and lets exceptions through
+One pipeline serves every operation: it retries while the result is transient, waits for the
+error's `RetryAfter` when it has one, and lets exceptions through
 ([`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs)). A queue worker
 decides the same way: success acks, a domain error dead-letters because redelivery cannot change it,
 and a transient failure retries
 ([`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs)).
 
-## 10. Escalate only where nothing can act
+## 11. Keep the system running
 
-Section 6's bad example is `Expect<T>()` called too low. At startup, or at the top of a one-shot
-command, there is no caller left to act, and escalating is right:
+A bug in one request or message is reported and contained, and everything else keeps working.
+
+Bad:
+
+```csharp
+while (!ct.IsCancellationRequested)
+{
+    var message = await queue.Receive(ct);
+    var result = await handler.Handle(message, ct);   // one bug ends the loop, and the worker with it
+    await queue.Settle(message, MessageDispositions.Decide(result), ct);
+}
+```
+
+Good:
+
+```csharp
+while (!ct.IsCancellationRequested)
+{
+    var message = await queue.Receive(ct);
+    try
+    {
+        var result = await handler.Handle(message, ct);
+        await queue.Settle(message, MessageDispositions.Decide(result), ct);
+    }
+    catch (Exception e) when (e is not OperationCanceledException)
+    {
+        logger.LogError(e, "Bug handling message {MessageId}", message.Id);
+        await queue.Settle(message, new DeadLetter("unhandled exception"), ct);
+    }
+}
+```
+
+The worker's loop is the boundary, like ASP.NET Core's exception handling for a request: it reports
+the bug, fails that one message, and moves on. Containment is only safe if the failed message left
+no shared state half-changed, so build a change to shared data completely, then publish it in one
+step:
+
+```csharp
+// Bad: a throw halfway through leaves the index partly updated for every later request
+foreach (var user in changed) _index[user.Id] = user;
+
+// Good: build the new index, then swap it in at once
+var next = _index.SetItems(changed.Select(u => KeyValuePair.Create(u.Id, u)));   // ImmutableDictionary
+Volatile.Write(ref _index, next);
+```
+
+## 12. Escalate only where nothing can act
+
+Section 8's bad example is `Expect<T>()` called too low. At startup, or at the top of a one-shot
+command, there is no caller left to act, and stopping is how the failure gets reported:
 
 ```csharp
 var config = (await LoadConfig(ct)).Expect<AppConfig>();   // throws UnhandledErrorException with the error
 ```
 
-## 11. Report every validation problem at once
+## 13. Report every validation problem at once
 
 Bad:
 
@@ -312,109 +387,25 @@ return errors.Count == 0 ? new NewUser(id!, email!) : new Invalid(errors);
 
 ([`Validation.cs`](../src/ErrorHandling.Patterns/Validation/Validation.cs))
 
-## 12. Guard against default unions
-
-Bad:
-
-```csharp
-private GetUserResult _cached;   // default: holds no case at all
-
-var text = _cached switch { User u => …, UserNotFound e => …, Failure f => … };   // throws at run time
-```
-
-A union is a struct, so a field, an array element or a deserialized payload can hold
-`default(GetUserResult)`, which holds no case. The compiler does not warn, and the exhaustive switch
-throws `SwitchExpressionException` (unions finding 9).
-
-Good:
-
-```csharp
-var text = _cached.EnsureInitialized() switch { … };   // throws InvalidOperationException naming the union
-```
-
-Call `EnsureInitialized()` wherever a default can enter, so the failure names the problem.
-
-## 13. Choose failure granularity per context
-
-How failures are grouped is chosen where they are used, never fixed for the whole system. Each
-option is in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
-
-One `Failure` union, as this page uses, fits where callers do not tell failures apart. It passes every
-failure up in one arm, but a switch must list failures an operation cannot produce, such as
-`Unauthorized` for a subprocess:
-
-```csharp
-public union Failure(TimedOut, Unavailable, Unauthorized);
-public union GetUserResult(User, UserNotFound, Failure);
-```
-
-One failure union per kind of dependency keeps propagation at one arm and lists only failures that
-can happen; an operation calling two kinds of dependency carries both:
-
-```csharp
-public union DbFailure(TimedOut, Unavailable, Deadlock);
-public union GetUserResult(User, UserNotFound, DbFailure);
-```
-
-Making every failure a direct case removes the nesting, so matching and returning are as plain as for
-domain errors, but every widening switch needs an arm per failure:
-
-```csharp
-public union GetUserResult(User, UserNotFound, TimedOut, Unavailable, Deadlock);
-```
-
-## 14. `Result<T, E>`: avoid as the general return type
-
-A generic `Result<T, E>` with `Ok<T>` and `Err<E>` cases works in C# 15
-([`Result.cs`](../src/ErrorHandling.Patterns/ResultWrapper/Result.cs)), but as the return type of
-every operation it costs more than it gives.
-
-Bad, as the general type:
-
-```csharp
-public Result<User, GetUserError> Find(string id) =>
-    users.TryGetValue(id, out var user) ? user : (GetUserError)new UserNotFound(id);
-
-var text = Find(id) switch
-{
-    Ok<User>(var u) => …,
-    Err<GetUserError>(UserNotFound e) => …,
-    Err<GetUserError>(Failure f) => …,
-};
-```
-
-Every error, domain errors included, sits one level down: each return needs a cast and each match
-goes two levels deep. Its selling point, chaining with `Bind`, needs one error type, so steps with
-different errors go through `MapError` first, which is the same widening switch as section 6.
-Retries, HTTP mapping and workers already read errors through `IError` and the union extensions, so
-nothing here needs what a `Result` adds.
-
-Good, as a local helper: a long pipeline of steps that share one error type, such as a parser, where
-`Bind` replaces a run of early returns:
-
-```csharp
-Parse(text).Bind(Normalize).Bind(Validate).Bind(Resolve)
-```
-
-## 15. Open questions
+## 14. Open questions
 
 1. **Error payload:** whether `Code` and `Message` are enough, or errors carry structured context for
-   logs and ProblemDetails.
-2. **Enforcing switch expressions:** banning `switch` statements over unions needs an analyzer.
+   the handler's report and ProblemDetails.
 
 ## Reference
 
 | Practice | Section | Code |
 |---|---|---|
-| Return expected failures as union cases | [1](#1-return-expected-failures-dont-throw-them) | [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs) |
-| Throw for undocumented responses and other bugs | [2](#2-throw-for-bugs-dont-return-them) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
-| Catch with filters, only in adapters | [3](#3-convert-exceptions-narrowly-in-the-adapter) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs), [`ProcessRunner.cs`](../src/ErrorHandling.Patterns/Boundaries/ProcessRunner.cs) |
-| Let cancellation throw | [4](#4-let-cancellation-throw) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
-| Exhaustive switch expressions; `_` only by decision | [5](#5-handle-every-case-that-matters-discard-only-by-decision) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
-| Early return plus a widening switch | [6](#6-pass-errors-up-with-a-widening-switch) | [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs) |
-| `IsTransient`, `Failure { Value: … }`, `(Failure)` casts | [7](#7-reach-into-failure-deliberately) | [`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs) |
-| Map to `IResult` at the endpoint | [8](#8-map-unions-to-responses-at-the-http-edge) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
-| Retry on `ITransient` values only | [9](#9-retry-transient-values-not-exceptions) | [`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs), [`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs) |
-| `Expect<T>()` only at the top | [10](#10-escalate-only-where-nothing-can-act) | [`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs) |
-| Collect every validation problem | [11](#11-report-every-validation-problem-at-once) | [`Validation.cs`](../src/ErrorHandling.Patterns/Validation/Validation.cs) |
-| `EnsureInitialized()` where defaults enter | [12](#12-guard-against-default-unions) | [`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs) |
+| Return expected failures as values | [1](#1-return-expected-failures-dont-throw-them) | [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs) |
+| Nullable, try-method or first-failure object before a union | [2](#2-pick-the-simplest-mechanism-that-keeps-failure-visible) | |
+| Throw for undocumented responses and other bugs | [3](#3-throw-for-bugs-dont-return-them) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
+| Catch with filters, only in adapters | [4](#4-convert-exceptions-narrowly-in-the-adapter) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs), [`ProcessRunner.cs`](../src/ErrorHandling.Patterns/Boundaries/ProcessRunner.cs) |
+| Let cancellation throw | [5](#5-let-cancellation-throw) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
+| Handle every outcome; ignore only by decision | [6](#6-handle-every-outcome-that-matters-ignore-one-only-by-decision) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
+| Recover or translate where the error happens, and log there | [7](#7-handle-errors-where-they-happen) | |
+| Return what this layer can't handle as a value | [8](#8-pass-up-only-what-this-layer-cant-handle) | [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs) |
+| Map every outcome to a status at the endpoint | [9](#9-map-every-outcome-at-the-edge) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
+| Retry transient values only | [10](#10-retry-transient-values-not-exceptions) | [`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs), [`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs) |
+| Contain bugs at the boundary; publish shared changes in one step | [11](#11-keep-the-system-running) | |
+| `Expect<T>()` only at the top | [12](#12-escalate-only-where-nothing-can-act) | [`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs) |
+| Collect every validation problem | [13](#13-report-every-validation-problem-at-once) | [`Validation.cs`](../src/ErrorHandling.Patterns/Validation/Validation.cs) |

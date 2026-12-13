@@ -4,7 +4,7 @@ How C# 15 `union` types behave in SDK 11.0.100, why, and the guardrails they nee
 below is pinned by a probe in
 [`tests/UnionSemantics.Tests/Probes`](../tests/UnionSemantics.Tests/Probes) (see
 [Running the probes](#running-the-probes)). How this repo uses unions for errors is in
-[Error-handling patterns](error-handling-patterns.md).
+[error handling with unions](union-error-handling.md).
 
 ## Behavior
 
@@ -151,7 +151,7 @@ close to where they start.
    analyzer enforces the ban yet.
 3. Code where a `default` union can enter (fields, arrays, generic `default`, deserialization) calls
    `EnsureInitialized()`, since finding 9 shows the compiler misses it; see
-   [default-union guards](error-handling-patterns.md#12-guard-against-default-unions).
+   [default-union guards](union-error-handling.md#7-guard-against-default-unions).
 
 ## Running the probes
 
