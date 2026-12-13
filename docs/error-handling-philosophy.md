@@ -62,12 +62,13 @@ Use the simplest mechanism that still makes the failure impossible to overlook.
    this repository, so a caller cannot use the result unchecked.
 2. **Use a try-method only when an API calls for one,** such as a framework that expects a
    `TryParse`. Choosing one for speed is premature optimization.
-3. **An object that records its first failure suits writers, builders and parsers.** Later calls do
-   nothing and the failure is reported once at the end. It fits where the calls are alike and
-   skipping the rest after a failure is harmless, never where steps have side effects.
-4. **No kind of failure always throws.** Each adapter around code we don't own decides, in its
-   context, whether a failure becomes a value some caller can act on or keeps throwing because
-   nothing can.
+3. **For a run of similar steps, an object can remember the first failure.** Writing a file or
+   building a document often takes many calls in a row. Rather than checking each one, the object
+   stops doing work after the first failure and reports it once at the end. Use this only where
+   skipping the remaining steps is harmless, never where a step changes something outside the
+   object, such as sending a message or charging a card.
+4. **Code that wraps a library decides which of its exceptions become values.** No kind of failure
+   is on a fixed always-throw list. If some caller could do something useful with a failure, the
+   wrapper returns it as a value; if no caller could, the wrapper lets it throw.
 5. **A generic result wrapper is a local helper,** for a long pipeline of steps that share one error
    type, not the return type of every operation.
-6. **Closed record hierarchies are not used.**
