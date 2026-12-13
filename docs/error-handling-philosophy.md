@@ -38,11 +38,12 @@ including when the usual mechanism serves these beliefs worse than another one w
 
 Context decides most questions, so the patterns give examples and reasons rather than mandates.
 
-1. **No single shape fits every error.** A common error type or interface that every failure must
-   fit is tempting, and it never works, because what an error means and what a caller can do about
-   it depend on where it happens. Each operation's failures take the shape its callers need, and code
-   that asks a question across several kinds of failure, such as whether a retry could help, asks
-   each kind explicitly.
+1. **No error shape fits every domain.** Within one domain, a single error shape is often right. A
+   shape can sometimes serve several related domains, though that is rarer. A shape for every
+   domain, a common error type or interface that all failures must fit, is tempting and never works,
+   because what an error means and what a caller can do about it depend on where it happens. Code
+   that asks a question across kinds of failure, such as whether a retry could help, asks each kind
+   explicitly.
 2. **What a layer does with an error depends on the domain:** recover, translate it into the
    layer's own terms, pass it up, or a mix of these. No single rule fits every layer.
 3. **Ignoring a failure is fine when it is a decision.** Sometimes only success matters: use the
