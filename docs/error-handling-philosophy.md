@@ -15,9 +15,10 @@ beliefs worse than something else.
    them past every caller is not.
 2. **Handle an error as close to where it happens as possible.** Sometimes it has to travel up, and
    then it travels as a value, in the primary control flow. Nothing leaves that flow by jumping.
-3. **A type system is worth having to the extent it forces you to face an error when it happens.**
-   A union is a sum type with exhaustiveness checking: to get the success value out, you match, and
-   the failure cases are right there in front of you.
+3. **Let the type system make failure impossible to overlook.** An operation should show its caller
+   every way it can fail, at the moment of the call, and not let the caller carry on as if it
+   succeeded without deciding what happens when it doesn't. Prefer designs that force that decision
+   over designs that let a caller pretend failure away.
 4. **Keep the system running.** A failure, a bug included, is reported and the system carries on as
    far as it can. Exiting is right only where it is the report, such as a CLI command's exit code.
    The obligation that comes with this: code never leaves state that outlives a request half-updated,
