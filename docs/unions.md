@@ -112,12 +112,13 @@ the LDM notes or by a language-team member; **[C# rule]** is an existing languag
 
 ## Guardrails
 
-1. `Directory.Build.props` sets `<WarningsAsErrors>CS8509;CS8655</WarningsAsErrors>`, so a missing
-   case breaks the build.
-2. Switch statements over a union are banned, since finding 8 shows they are never checked.
-   Enforcing the ban needs an analyzer.
-3. Code that can produce a `default` union (fields, arrays, generic `default`, deserialization)
-   needs a plan, since finding 9 shows the compiler misses it.
+1. [`Directory.Build.props`](../Directory.Build.props) makes CS8509 and CS8655 errors, so a switch
+   expression missing a case breaks the build.
+2. Switch statements over a union are banned, since finding 8 shows they are never checked. No
+   analyzer enforces the ban yet.
+3. Code where a `default` union can enter (fields, arrays, generic `default`, deserialization) calls
+   `EnsureInitialized()`, since finding 9 shows the compiler misses it; see
+   [default-union guards](error-handling-patterns.md#default-union-guards-adopt-at-entry-points).
 
 ## Running the probes
 
