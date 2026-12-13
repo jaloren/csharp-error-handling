@@ -19,11 +19,12 @@ beliefs worse than something else.
    every way it can fail, at the moment of the call, and not let the caller carry on as if it
    succeeded without deciding what happens when it doesn't. Prefer designs that force that decision
    over designs that let a caller pretend failure away.
-4. **Keep the system running.** When something fails, even because of a bug, report it and keep
-   doing everything that still works: one broken request should not take down the rest. Shut down
-   only when stopping is how the failure gets reported, as with a command-line tool that exits with
-   an error code. Since the system keeps running after a failure, a failed operation must not leave
-   shared data half-changed; there is no restart to wipe it clean.
+4. **Keep the system running.** When an operation fails, whether from bad input, a broken dependency
+   or a bug in our own code, report it and keep doing everything that still works: one broken
+   request should not take down the rest. Shut down only when stopping is how the failure gets
+   reported, as with a command-line tool that exits with an error code. Since the system keeps
+   running after a failure, a failed operation must not leave shared data half-changed; there is no
+   restart to wipe it clean.
 5. **Work with C# as it is.** The language has holes: a caller can ignore a returned union, or take
    the success case with `is` and never look at the rest. Those are accepted as the nature of the
    platform, like Go's ignorable `err`, rather than fought with heavy tooling.
