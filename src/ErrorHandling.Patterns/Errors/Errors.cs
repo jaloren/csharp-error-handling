@@ -1,26 +1,19 @@
 namespace ErrorHandling.Patterns.Errors;
 
-/// <summary>Implemented by every error case record, so code generic over any union can read it.</summary>
-public interface IError
-{
-    string Code { get; }
-    string Message { get; }
-}
-
 // Named TimedOut because System.Threading.Timeout is in every file's implicit usings.
-public sealed record TimedOut(string Operation, TimeSpan? RetryAfter = null) : IError
+public sealed record TimedOut(string Operation, TimeSpan? RetryAfter = null)
 {
     public string Code => "timed_out";
     public string Message => $"{Operation} timed out";
 }
 
-public sealed record Unavailable(string Dependency, TimeSpan? RetryAfter = null) : IError
+public sealed record Unavailable(string Dependency, TimeSpan? RetryAfter = null)
 {
     public string Code => "unavailable";
     public string Message => $"{Dependency} is unavailable";
 }
 
-public sealed record Unauthorized(string Dependency) : IError
+public sealed record Unauthorized(string Dependency)
 {
     public string Code => "unauthorized";
     public string Message => $"{Dependency} rejected our credentials";
@@ -32,10 +25,10 @@ public sealed record Unauthorized(string Dependency) : IError
 /// </summary>
 public union Failure(TimedOut, Unavailable, Unauthorized);
 
-public static class FailureRetry
+// Each question about a failure is an exhaustive switch, so a new kind of failure does not compile
+// until every question has an answer for it.
+public static class FailureExtensions
 {
-    // Exhaustive on purpose: a new kind of failure does not compile until someone decides whether
-    // retrying it can help.
     public static bool IsRetryable(this Failure failure) => failure switch
     {
         TimedOut => true,
@@ -49,11 +42,17 @@ public static class FailureRetry
         Unavailable u => u.RetryAfter,
         Unauthorized => null,
     };
+
+    public static string Message(this Failure failure) => failure switch
+    {
+        TimedOut t => t.Message,
+        Unavailable u => u.Message,
+        Unauthorized a => a.Message,
+    };
 }
 
 /// <summary>Thrown when an error value reaches code that cannot handle it.</summary>
-public sealed class UnhandledErrorException(IError error)
-    : Exception($"{error.Code}: {error.Message}")
+public sealed class UnhandledErrorException(object error) : Exception($"Unhandled error: {error}")
 {
-    public IError Error { get; } = error;
+    public object Error { get; } = error;
 }

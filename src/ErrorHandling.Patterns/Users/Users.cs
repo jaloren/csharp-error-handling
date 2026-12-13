@@ -4,13 +4,13 @@ namespace ErrorHandling.Patterns.Users;
 
 public sealed record User(string Id, string Email);
 
-public sealed record UserNotFound(string Id) : IError
+public sealed record UserNotFound(string Id)
 {
     public string Code => "user_not_found";
     public string Message => $"No user {Id}";
 }
 
-public sealed record EmailTaken(string Email) : IError
+public sealed record EmailTaken(string Email)
 {
     public string Code => "email_taken";
     public string Message => $"{Email} belongs to another user";

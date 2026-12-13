@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace ErrorHandling.Patterns.Errors;
@@ -8,11 +7,6 @@ public static class UnionExtensions
 {
     extension<TUnion>(TUnion union) where TUnion : IUnion
     {
-        /// <summary>The error the union holds, looking through nested unions such as <see cref="Failure"/>.</summary>
-        public IError? Error => Innermost(union.Value) as IError;
-
-        public bool IsError => union.Error is not null;
-
         /// <summary>True for <c>default(TUnion)</c>, which the compiler does not flag.</summary>
         public bool IsDefault => union.Value is null;
 
@@ -42,9 +36,8 @@ public static class UnionExtensions
             return Innermost(union.Value) switch
             {
                 T nested => nested,
-                IError error => throw new UnhandledErrorException(error),
                 null => throw new InvalidOperationException($"default({union.GetType().Name}) has no value"),
-                var other => throw new UnreachableException($"{union.GetType().Name} held {other.GetType().Name}, not {typeof(T).Name}"),
+                var other => throw new UnhandledErrorException(other),
             };
         }
     }

@@ -6,19 +6,19 @@ namespace ErrorHandling.Patterns.Boundaries;
 
 public sealed record Completed(string Stdout);
 
-public sealed record ExitedWithError(string FileName, int ExitCode, string Stderr) : IError
+public sealed record ExitedWithError(string FileName, int ExitCode, string Stderr)
 {
     public string Code => "process_failed";
     public string Message => $"{FileName} exited with {ExitCode}: {Stderr.Trim()}";
 }
 
-public sealed record CouldNotStart(string FileName, string Reason) : IError
+public sealed record CouldNotStart(string FileName, string Reason)
 {
     public string Code => "process_not_started";
     public string Message => $"{FileName} could not start: {Reason}";
 }
 
-public sealed record ProcessTimedOut(string FileName, TimeSpan After) : IError
+public sealed record ProcessTimedOut(string FileName, TimeSpan After)
 {
     public string Code => "process_timed_out";
     public string Message => $"{FileName} ran longer than {After}";

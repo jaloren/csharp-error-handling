@@ -5,7 +5,7 @@ namespace ErrorHandling.Patterns.Validation;
 public sealed record FieldError(string Field, string Problem);
 
 /// <summary>Every problem with the input at once, rather than the first one found.</summary>
-public sealed record Invalid(IReadOnlyList<FieldError> Errors) : IError
+public sealed record Invalid(IReadOnlyList<FieldError> Errors)
 {
     public string Code => "invalid";
     public string Message => string.Join("; ", Errors.Select(e => $"{e.Field}: {e.Problem}"));

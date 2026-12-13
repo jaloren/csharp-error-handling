@@ -40,7 +40,7 @@ public static class Hybrid
     {
         User u => $"found {u.Id}",
         UserNotFound e => e.Message,
-        Failure f => f.Error!.Message,
+        Failure f => f.Message(),
     };
 }
 
@@ -66,6 +66,8 @@ public static class Shared
         User u => $"found {u.Id}",
         AppError { Value: UserNotFound e } => e.Message,
         AppError { Value: EmailTaken } => throw new InvalidOperationException("a lookup cannot return EmailTaken"),
-        AppError e => e.Error!.Message,
+        AppError { Value: TimedOut t } => t.Message,
+        AppError { Value: Unavailable u } => u.Message,
+        AppError { Value: Unauthorized a } => a.Message,
     };
 }

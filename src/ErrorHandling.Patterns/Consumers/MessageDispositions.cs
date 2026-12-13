@@ -21,6 +21,6 @@ public static class MessageDispositions
         UserNotFound e => new DeadLetter(e.Message),
         EmailTaken e => new DeadLetter(e.Message),
         Failure f when f.IsRetryable() => new RetryLater(f.RetryAfter()),
-        Failure f => new DeadLetter(f.Error!.Message),
+        Failure f => new DeadLetter(f.Message()),
     };
 }

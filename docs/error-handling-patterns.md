@@ -214,9 +214,9 @@ if (cached is User hit)
     return hit;
 }
 
-if (cached.Error is { } error)
+if (cached is Failure failure)
 {
-    logger.LogWarning("User cache failed, reading the store: {Code} {Message}", error.Code, error.Message);
+    logger.LogWarning("User cache failed, reading the store: {Reason}", failure.Message());
 }
 
 return await store.GetUser(id, ct);   // a miss or a cache failure both mean: ask the source of truth

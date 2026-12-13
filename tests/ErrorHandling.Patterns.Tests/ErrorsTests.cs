@@ -7,34 +7,26 @@ namespace ErrorHandling.Patterns.Tests;
 public class ErrorsTests
 {
     [Fact]
-    public void Extensions_look_through_the_nested_Failure_union()
+    public void Expect_escalates_the_failure_inside_a_nested_union()
     {
-        GetUserResult result = (Failure)new TimedOut("lookup", TimeSpan.FromSeconds(2));
+        GetUserResult result = (Failure)new TimedOut("lookup");
 
-        Assert.False(result.Value is IError);
-        Assert.True(result.IsError);
-        Assert.Equal("timed_out", result.Error!.Code);
+        var thrown = Assert.Throws<UnhandledErrorException>(() => result.Expect<User>());
+        Assert.IsType<TimedOut>(thrown.Error);
     }
 
     [Fact]
-    public void Success_is_not_an_error()
-    {
-        GetUserResult result = new User("u1", "a@example.com");
-
-        Assert.False(result.IsError);
-        Assert.Null(result.Error);
-    }
-
-    [Fact]
-    public void Failure_decides_which_kinds_are_worth_retrying()
+    public void Failure_answers_each_question_per_kind()
     {
         Failure timedOut = new TimedOut("lookup", TimeSpan.FromSeconds(2));
         Failure unauthorized = new Unauthorized("db");
 
         Assert.True(timedOut.IsRetryable());
         Assert.Equal(TimeSpan.FromSeconds(2), timedOut.RetryAfter());
+        Assert.Equal("lookup timed out", timedOut.Message());
         Assert.False(unauthorized.IsRetryable());
         Assert.Null(unauthorized.RetryAfter());
+        Assert.Equal("db rejected our credentials", unauthorized.Message());
     }
 
     [Fact]

@@ -16,12 +16,11 @@ public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 ```
 
 Each operation's union lists its success type, the domain errors its callers act on, and a nested
-union of infrastructure failures. Each error is a record implementing `IError` (a `Code` and a
-`Message`)
+union of infrastructure failures, each case a record carrying what its callers need
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs), [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)).
-Code generic over every union reads errors through that interface, never through a union's cases.
-Decisions that depend on the kind of failure, such as whether retrying can help, are exhaustive
-switches over `Failure`, so a new kind of failure forces each one to be made.
+No interface or base type unites the error cases. A question asked across kinds of failure, such as
+whether retrying can help or what message to show, is an exhaustive switch over `Failure`, so a new
+kind of failure forces every such question to be answered for it.
 
 ## 2. Switch with expressions, and discard only by decision
 
@@ -127,7 +126,7 @@ nesting goes wrong.
 Bad:
 
 ```csharp
-if (result.Value is IError) { … }           // always false: Value holds the Failure, not the TimedOut
+if (result.Value is TimedOut) { … }          // always false: Value holds the Failure, not the TimedOut
 var text = result switch { TimedOut t => … }; // error CS8121: Value never holds a TimedOut directly
 return new TimedOut("GET users");            // error CS0029: conversions don't chain
 ```
@@ -135,7 +134,7 @@ return new TimedOut("GET users");            // error CS0029: conversions don't 
 Good:
 
 ```csharp
-if (result.IsError) { … }                        // the extension looks inside nested unions
+if (result is Failure { Value: TimedOut }) { … }
 var text = result switch { Failure { Value: TimedOut t } => …, … };
 return (Failure)new TimedOut("GET users");
 ```
@@ -143,11 +142,11 @@ return (Failure)new TimedOut("GET users");
 Matching a specific failure takes the `Failure { Value: … }` pattern, and the compiler checks
 exhaustiveness through it (unions findings 2–4).
 
-## 5. Ask any union about its error with extension members
+## 5. Extension members for every union
 
-`IsError`, `Error`, `IsDefault`, `EnsureInitialized()` and `Expect<T>()` work on every union without
-knowing its cases, and unwrap nested unions such as `Failure`
-([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)).
+`IsDefault`, `EnsureInitialized()` and `Expect<T>()` work on every union without knowing its cases
+([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)). `Expect<T>()` unwraps
+nested unions such as `Failure`, so the exception it throws carries the failure itself.
 
 A generic method inside a generic extension block needs the block's type parameter spelled out
 whenever its own is, as in `result.Expect<GetUserResult, User>()`. `Expect<T>` therefore lives in a
@@ -250,8 +249,8 @@ var text = Find(id) switch
 Every error, domain errors included, sits one level down: each return needs a cast and each match
 goes two levels deep. Its selling point, chaining with `Bind`, needs one error type, so steps with
 different errors go through `MapError` first, which is the same widening switch as section 3.
-Retries, HTTP mapping and workers already read errors through `IError` and the union extensions, so
-nothing here needs what a `Result` adds.
+Retries, HTTP mapping and workers switch over the cases they care about directly, so nothing here
+needs what a `Result` adds.
 
 Good, as a local helper: a long pipeline of steps that share one error type, such as a parser, where
 `Bind` replaces a run of early returns:

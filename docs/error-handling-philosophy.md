@@ -38,18 +38,23 @@ including when the usual mechanism serves these beliefs worse than another one w
 
 Context decides most questions, so the patterns give examples and reasons rather than mandates.
 
-1. **What a layer does with an error depends on the domain:** recover, translate it into the
+1. **No single shape fits every error.** A common error type or interface that every failure must
+   fit is tempting, and it never works, because what an error means and what a caller can do about
+   it depend on where it happens. Each operation's failures take the shape its callers need, and code
+   that asks a question across several kinds of failure, such as whether a retry could help, asks
+   each kind explicitly.
+2. **What a layer does with an error depends on the domain:** recover, translate it into the
    layer's own terms, pass it up, or a mix of these. No single rule fits every layer.
-2. **Ignoring a failure is fine when it is a decision.** Sometimes only success matters: use the
+3. **Ignoring a failure is fine when it is a decision.** Sometimes only success matters: use the
    result if it is there and do nothing otherwise. What matters is that someone chose to ignore the
    failure, and the code shows that choice, rather than the failure going unnoticed.
-3. **Callers must be able to tell failures apart when it matters.** How finely failures are
+4. **Callers must be able to tell failures apart when it matters.** How finely failures are
    distinguished is chosen per context. Treating them as one is fine where every caller handles them
    alike; telling them apart, with the compiler confirming each kind is handled, must always be
    possible where callers need to respond differently.
-4. **Passing an error up unchanged is a decision too.** Restating a failure in the caller's terms
+5. **Passing an error up unchanged is a decision too.** Restating a failure in the caller's terms
    without losing what it says is not dodging it.
-5. **An error carries the context its handler needs.** How much that is depends on the situation.
+6. **An error carries the context its handler needs.** How much that is depends on the situation.
    Explaining where an error came from is the job of whoever handles it, through the system's normal
    reporting, not something every error drags along with it.
 
