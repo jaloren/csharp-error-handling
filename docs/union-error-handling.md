@@ -15,12 +15,18 @@ public union GetUserResult(User, UserNotFound, Failure);
 public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 ```
 
-Each operation's union lists its success type, the domain errors its callers act on, and a nested
-union of infrastructure failures, each case a record carrying what its callers need
+This is an example of a common shape, not a template every operation follows. These operations
+belong to one domain, users, and call the same kinds of dependencies, so each union lists its
+success type, the user domain's errors, and `Failure`, a union of the infrastructure failures those
+dependencies produce. You will use this shape often, because most operations that call a database or
+another service fail in some of the same ways. An operation in another domain lists that domain's
+errors, and includes `Failure` only if its dependencies fail the same way.
+
+Each case is a record carrying what its callers need
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs), [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)).
-No interface or base type unites the error cases. A question asked across kinds of failure, such as
-whether retrying can help or what message to show, is an exhaustive switch over `Failure`, so a new
-kind of failure forces every such question to be answered for it.
+No interface or base type unites error cases across domains. A question asked across kinds of
+failure, such as whether retrying can help or what message to show, is an exhaustive switch over
+`Failure`, so a new kind of failure forces every such question to be answered for it.
 
 ## 2. Switch with expressions, and discard only by decision
 
@@ -199,8 +205,9 @@ Call `EnsureInitialized()` wherever a default can enter, so the failure names th
 
 ## 8. Choose failure granularity per context
 
-How failures are grouped is chosen where they are used, never fixed for the whole system. Each
-option is in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
+How failures are grouped is chosen where they are used, never fixed for the whole system. The
+options below are examples of shapes you will meet often, each shown on the same user lookup in
+[`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
 
 One `Failure` union fits where callers do not tell failures apart. It passes every failure up in one
 arm, but a switch must list failures an operation cannot produce, such as `Unauthorized` for a
@@ -224,6 +231,16 @@ domain errors, but every widening switch needs an arm per failure:
 
 ```csharp
 public union GetUserResult(User, UserNotFound, TimedOut, Unavailable, Deadlock);
+```
+
+One error union for the whole application is the shape to avoid. It needs no widening at all, but
+every caller must handle errors its operation can never return, and the union grows with every
+domain added. No error shape fits every domain
+([philosophy, section 2](error-handling-philosophy.md#2-judgment-over-rules)):
+
+```csharp
+public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized /* , every other domain's errors */);
+public union GetUser(User, AppError);
 ```
 
 ## 9. `Result<T, E>`: avoid as the general return type

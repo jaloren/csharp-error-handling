@@ -44,7 +44,10 @@ public static class Hybrid
     };
 }
 
-/// <summary>Shared: one error union for the whole application.</summary>
+/// <summary>
+/// Shared: one error union for the whole application, shown as the shape to avoid; no error shape
+/// fits every domain.
+/// </summary>
 public static class Shared
 {
     public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized);

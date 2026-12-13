@@ -20,8 +20,9 @@ public sealed record Unauthorized(string Dependency)
 }
 
 /// <summary>
-/// Infrastructure and cross-cutting failures, embedded as one case in each operation's union so
-/// callers propagate them in one line.
+/// An example of a shape shared by operations that call the same kinds of dependencies: their
+/// infrastructure failures, embedded as one case in each of those operations' unions so callers
+/// pass them up in one arm.
 /// </summary>
 public union Failure(TimedOut, Unavailable, Unauthorized);
 
