@@ -8,8 +8,10 @@ The compiler then checks that every caller handles every outcome.
 Each section below shows a bad way and a good way to handle one kind of error. The good code follows
 [`src/ErrorHandling.Patterns`](../src/ErrorHandling.Patterns), tested in
 [`tests/ErrorHandling.Patterns.Tests`](../tests/ErrorHandling.Patterns.Tests); the examples use a small
-user store only to have something concrete to fail. How unions themselves behave, including the
-numbered findings cited below, is in the [unions reference](unions.md).
+user store only to have something concrete to fail. Why errors are handled this way is in the
+[error-handling philosophy](error-handling-philosophy.md), which wins where this page disagrees. How
+unions themselves behave, including the numbered findings cited below, is in the
+[unions reference](unions.md).
 
 ## 1. Return expected failures; don't throw them
 
@@ -127,7 +129,7 @@ Good: filter on the caller's token, as in section 3, so only a timeout the calle
 becomes `TimedOut`. Cancellation stays an exception because ASP.NET Core, hosted services, Polly and
 every awaited BCL API signal it by throwing.
 
-## 5. Handle every case; never add a discard arm
+## 5. Handle every case that matters; discard only by decision
 
 Bad:
 
@@ -140,9 +142,9 @@ return result switch
 };
 ```
 
-When `EmailTaken` joins the union, it silently becomes a 500. The `_` arm switches off the one check
-that makes unions worth having. A `switch` statement is just as bad, because the compiler never
-checks it for exhaustiveness (unions finding 8).
+Every error here needs its own response, yet when `EmailTaken` joins the union it silently becomes a
+500. The `_` arm switched off the check that would have flagged it. A `switch` statement does the
+same, because the compiler never checks it for exhaustiveness (unions finding 8).
 
 Good:
 
@@ -158,6 +160,16 @@ return result switch
 
 A switch expression with one arm per case. [`Directory.Build.props`](../Directory.Build.props) makes
 a missed case a build error, so adding a case lists every place that must decide what it means.
+
+A discard arm is right where every unlisted case, including ones added later, needs no handling, and
+the same holds for taking the success case with `is` and doing nothing otherwise:
+
+```csharp
+if (await cache.Lookup(id, ct) is User user)
+{
+    Warm(user);   // a failed lookup just means nothing to warm
+}
+```
 
 ## 6. Pass errors up with a widening switch
 
@@ -322,13 +334,14 @@ var text = _cached.EnsureInitialized() switch { … };   // throws InvalidOperat
 
 Call `EnsureInitialized()` wherever a default can enter, so the failure names the problem.
 
-## 13. Open: how fine-grained failures are
+## 13. Choose failure granularity per context
 
-Every failure kind can be switched on; the open question is how failures are grouped. Each option is
-in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
+How failures are grouped is chosen where they are used, never fixed for the whole system. Each
+option is in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
 
-One `Failure` union, as this page uses, passes every failure up in one arm, but a switch must list
-failures an operation cannot produce, such as `Unauthorized` for a subprocess:
+One `Failure` union, as this page uses, fits where callers do not tell failures apart. It passes every
+failure up in one arm, but a switch must list failures an operation cannot produce, such as
+`Unauthorized` for a subprocess:
 
 ```csharp
 public union Failure(TimedOut, Unavailable, Unauthorized);
@@ -385,10 +398,9 @@ Parse(text).Bind(Normalize).Bind(Validate).Bind(Resolve)
 
 ## 15. Open questions
 
-1. **Failure granularity**, as laid out in [section 13](#13-open-how-fine-grained-failures-are).
-2. **Error payload:** whether `Code` and `Message` are enough, or errors carry structured context for
+1. **Error payload:** whether `Code` and `Message` are enough, or errors carry structured context for
    logs and ProblemDetails.
-3. **Enforcing switch expressions:** banning `switch` statements over unions needs an analyzer.
+2. **Enforcing switch expressions:** banning `switch` statements over unions needs an analyzer.
 
 ## Reference
 
@@ -398,7 +410,7 @@ Parse(text).Bind(Normalize).Bind(Validate).Bind(Resolve)
 | Throw for undocumented responses and other bugs | [2](#2-throw-for-bugs-dont-return-them) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
 | Catch with filters, only in adapters | [3](#3-convert-exceptions-narrowly-in-the-adapter) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs), [`ProcessRunner.cs`](../src/ErrorHandling.Patterns/Boundaries/ProcessRunner.cs) |
 | Let cancellation throw | [4](#4-let-cancellation-throw) | [`HttpUserClient.cs`](../src/ErrorHandling.Patterns/Boundaries/HttpUserClient.cs) |
-| Exhaustive switch expressions, no `_` arm | [5](#5-handle-every-case-never-add-a-discard-arm) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
+| Exhaustive switch expressions; `_` only by decision | [5](#5-handle-every-case-that-matters-discard-only-by-decision) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |
 | Early return plus a widening switch | [6](#6-pass-errors-up-with-a-widening-switch) | [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs) |
 | `IsTransient`, `Failure { Value: … }`, `(Failure)` casts | [7](#7-reach-into-failure-deliberately) | [`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs) |
 | Map to `IResult` at the endpoint | [8](#8-map-unions-to-responses-at-the-http-edge) | [`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs) |

@@ -1,7 +1,8 @@
 <Project>
   <PropertyGroup>
     <!-- A switch expression that misses a union case, or its null case, breaks the build
-         (see docs/unions.md#guardrails). -->
-    <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8655</WarningsAsErrors>
+         (see docs/unions.md#guardrails). Nullable warnings are errors because a nullable
+         return is how this repo reports absence (see docs/error-handling-philosophy.md). -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8655;nullable</WarningsAsErrors>
   </PropertyGroup>
 </Project>
