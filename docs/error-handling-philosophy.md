@@ -7,22 +7,22 @@ beliefs worse than something else.
 
 ## 1. What we believe
 
-1. **In practice, "throw what you can't handle" means handling nothing.** Handling an error makes
-   code look ugly, so people skip it, and the result is clean-looking business logic that pretends
-   failure does not happen. Code that looks busy because it deals with its errors is honest; code
-   that looks pristine because it ignores them is not.
+1. **Throw what you can't handle, and handle what you can.** Throwing is right for bugs,
+   process-fatal conditions and cancellation. The rule goes wrong when it is abused: handling an
+   error makes code look ugly, so people call errors they could handle unhandleable and throw them,
+   and the result is clean-looking business logic that pretends failure does not happen. Code that
+   looks busy because it deals with its errors is honest; code that looks pristine because it throws
+   them past every caller is not.
 2. **Handle an error as close to where it happens as possible.** Sometimes it has to travel up, and
    then it travels as a value, in the primary control flow. Nothing leaves that flow by jumping.
 3. **A type system is worth having to the extent it forces you to face an error when it happens.**
    A union is a sum type with exhaustiveness checking: to get the success value out, you match, and
    the failure cases are right there in front of you.
-4. **Never throw when the error can be handled.** Exceptions are for bugs, process-fatal conditions
-   and cancellation.
-5. **Keep the system running.** A failure, a bug included, is reported and the system carries on as
+4. **Keep the system running.** A failure, a bug included, is reported and the system carries on as
    far as it can. Exiting is right only where it is the report, such as a CLI command's exit code.
    The obligation that comes with this: code never leaves state that outlives a request half-updated,
    since nothing restarts to clean it up.
-6. **Work with C# as it is.** The language has holes: a caller can ignore a returned union, or take
+5. **Work with C# as it is.** The language has holes: a caller can ignore a returned union, or take
    the success case with `is` and never look at the rest. Those are accepted as the nature of the
    platform, like Go's ignorable `err`, rather than fought with heavy tooling.
 
