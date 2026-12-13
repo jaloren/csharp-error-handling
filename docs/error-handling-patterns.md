@@ -46,7 +46,7 @@ public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 The signature lists every outcome, a caller matches one level deep, and a new case breaks every
 switch that misses it.
 
-### `Result<T, E>` wrapper: avoid
+### `Result<T, E>` wrapper: avoid as a general type
 
 A generic `Result<T, E>(Ok<T>, Err<E>)` over a per-operation error union
 ([`Result.cs`](../src/ErrorHandling.Patterns/ResultWrapper/Result.cs)) works, with user-defined
@@ -56,13 +56,27 @@ implicit operators so `return user;` compiles. Against the flat union:
 |---|---|---|
 | Matching | `UserNotFound e => …` | `Err<GetUserError>(UserNotFound e) => …` |
 | Returning an error | `return new UserNotFound(id);` | `return (GetUserError)new UserNotFound(id);` (unions finding 14) |
+| Declaring | one union per operation | wrapper records `Ok<T>`/`Err<E>`, since `union R<T, E>(T, E)` is ambiguous when `T` and `E` coincide (unions finding 10), plus an error union per operation |
 | Cross-cutting checks | `IUnion` extensions below | same, or `is Err<E>` |
 | `Bind` / `Map` | not expressible | expressible, but `Bind` needs one error type, so each step's errors go through `MapError` first |
 | Widening between operations | a switch | a switch inside `MapError` |
+| Readability for C# developers | ordinary pattern matching | a functional idiom that divides C# developers |
 
-A `Result` is itself a union nested in a union, so it pays the same widening cost as a flat union.
-What it adds, generic `Bind`/`Map`, does not outweigh a second pattern level, a cast on every error
-return, and an idiom that divides C# developers.
+As the general return type, a `Result` costs more than it gives:
+
+1. Its selling point, chaining with `Bind`, saves nothing once steps have different errors, which
+   is the usual case: `MapError` is the same widening switch the flat union needs, so
+   `ResultExample.ChangeEmail` is no shorter than `UserService.ChangeEmail`.
+2. A `Result` is itself a union nested in a union, so every error return needs a cast and every
+   match goes two levels deep.
+3. Everything generic it would enable already works on flat unions: Polly, HTTP mapping, worker
+   dispositions and escalation read errors through the `IUnion` extensions, because error cases
+   implement `IError` and success cases do not. Only a generic `Bind`/`Map` over "the success case"
+   needs it, and no pattern here does.
+
+A `Result` earns its place in one situation: a long pipeline of fallible steps that share one error
+type, such as a parser or a validation chain, where `Bind` replaces a run of early returns. Write it
+as a helper local to that pipeline rather than a repository-wide type.
 
 ### Error granularity: open
 
