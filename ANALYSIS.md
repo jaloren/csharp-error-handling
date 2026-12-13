@@ -61,33 +61,90 @@ The probes below use `union A(X, Y); union B(A, Z); union C(X, Y, Z);`.
 | 14 | In that `Result`, `return new OutOfStock(…)` is CS0029: case to `E` to `Result` is two hops, so every error return needs a cast to `E`. | p17 |
 | 15 | A value-type case is boxed on entry, about 25 bytes per `int`. Record cases are heap objects anyway. | p20 |
 
-### Why unions do not widen
+### Why unions behave this way
 
-The C# 15 spec defines a union conversion only from a case type to its union, and states that "a
-union conversion is not itself a standard implicit conversion. It may therefore not participate in
-a user-defined implicit conversion or another union conversion." That rule alone rules out both
-chaining (finding 2) and union-to-union conversion (finding 5). The spec gives no rationale for
-omitting widening and does not list it as deferred.
+Most of these limits follow from one design choice: C# 15 unions are a compiler-only feature with
+no runtime support. A union is an ordinary named struct holding a single `object? Value`, and its
+conversions are modeled on user-defined conversion operators
+([LDM 2026-02-04](https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-02-04.md)).
+The rest are C# rules that predate unions.
 
-The design discussions explain the constraint:
+Each reason below is tagged by its source: **[spec]** is stated in the
+[feature specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions),
+the LDM notes or a language-team member; **[C# rule]** is an existing language or runtime rule that
+unions inherit; **[inference]** is reasoning that no source states.
 
-1. Unions are nominal. Each union is a distinct named struct, so `union A(X, Y)` and
-   `union C(X, Y, Z)` share no runtime relationship, and the LDM chose nominal unions partly so
-   they need "no `is-a` relationship that would either leak through or need runtime support"
-   ([LDM 2025-06-25](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-06-25.md)).
-2. A structural subtyping model was dropped because without runtime support it "would be a new
-   kind of subtyping that doesn't play nicely across assemblies" (community reply in
-   [discussion #9663](https://github.com/dotnet/csharplang/discussions/9663)).
-3. Any union-to-union conversion would be language-level only, so it could not convert containers
-   such as `IEnumerable<A>` to `IEnumerable<C>` (Matt Warren in
-   [#9663](https://github.com/dotnet/csharplang/discussions/9663), October 2025: "We have not yet
-   defined any conversion rules between similar union types.").
-4. Subset-to-superset conversion is wanted but not designed: "It is absolutely _not_ off the
-   table … we haven't focused on it yet" (Cyrus Najmabadi in
-   [#9663](https://github.com/dotnet/csharplang/discussions/9663), June 2026).
-5. The LDM treats union conversions like user-defined conversion operators
-   ([LDM 2026-02-04](https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-02-04.md)),
-   and user-defined conversions in C# never chain either.
+1. **No chaining (finding 2).**
+   - [spec] "A union conversion is not itself a standard implicit conversion. It may therefore
+      not participate in a user-defined implicit conversion or another union conversion."
+   - [C# rule] C# allows at most one user-defined conversion in a conversion chain, and union
+      conversions follow the same model.
+   - [inference] Chaining would make conversion lookup a search over a graph of conversions, with
+      ambiguity when two paths reach the same type.
+2. **No look-through for type patterns (finding 3).**
+   - [spec] A type pattern on a union is equivalent to `{ Value: T }`, and is an error unless `T`
+      is pattern-compatible with at least one case type. `B.Value` holds a boxed `A`, never an `X`,
+      and `X` is compatible with neither `A` nor `Z`.
+   - [spec] The LDM discussed nested unions without deciding on flattening: "while we did not
+      reach a decision, several ideas emerged"
+      ([LDM 2025-08-13](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-08-13.md)).
+   - [inference] Implicit flattening would conflict with matching the nested union itself (an
+      `A a =>` arm) and make a pattern's meaning depend on how deeply types nest.
+3. **No union-to-union widening (finding 5).**
+   - [spec] A union conversion exists only from a case type into its own union, and `A` and `C`
+      are unrelated nominal structs. The LDM chose nominal unions partly so they need "no `is-a`
+      relationship that would either leak through or need runtime support"
+      ([LDM 2025-06-25](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-06-25.md)).
+   - [spec] A structural subtyping model would be "a new kind of subtyping that doesn't play
+      nicely across assemblies" without runtime support (community reply in
+      [discussion #9663](https://github.com/dotnet/csharplang/discussions/9663)).
+   - [spec] A union-to-union conversion would be language-level only, so it could not convert
+      containers such as `IEnumerable<A>` to `IEnumerable<C>`: "We have not yet defined any
+      conversion rules between similar union types" (Matt Warren in #9663, October 2025).
+   - [spec] Subset-to-superset conversion is wanted but not designed: "It is absolutely _not_ off
+      the table … we haven't focused on it yet" (Cyrus Najmabadi in #9663, June 2026).
+4. **No narrowing cast (finding 7).**
+   - [spec] "There are no explicit union conversions beyond the implicit union conversions." The
+      spec gives no reason.
+   - [inference] A narrowing cast can fail and would have to throw, while
+      `c switch { X x => (A)x, … }` already narrows with a compile-time check. Conversions are
+      also built from the target union's constructors, and nothing on a union converts out of it.
+5. **No exhaustiveness check on switch statements (finding 8).**
+   - [C# rule] Switch statements were never checked for exhaustiveness, over enums or anything
+      else, and the union spec does not mention them.
+   - [C# rule] A switch expression must produce a value, so an unmatched input has to throw, and
+      the compiler warns (CS8509) because that throw is reachable. A switch statement that
+      matches nothing does nothing, which is legal.
+   - [inference] Adding the check to switch statements would break existing code that omits
+      cases on purpose.
+6. **`default` slips past nullable analysis (finding 9).**
+   - [C# rule] Every .NET struct has a zero-initialized default that the runtime produces for
+      fields, array elements and `default(T)`, and no language rule can prevent it.
+   - [spec] The spec accepts this: `Value` "always evaluates to null or to a value of a case type.
+      That is true even for the default value of the union type."
+   - [spec] `Value`'s null state is "not null" when every case type is non-nullable. That spares
+      every switch a `null` arm and leaves `default` as a hole flow analysis cannot see, the same
+      trade-off as `ImmutableArray<T>`.
+   - [spec] Unions are structs for compactness: "Union values only contain a single field."
+7. **Ambiguity when type arguments coincide (finding 10).**
+   - [spec] Conversions come from the union's constructors. `R<string, string>` has two
+      `R(string)` constructors, and an ambiguous union conversion is an error.
+   - [C# rule] Any generic type with `M(T)` and `M(E)` has the same ambiguity. Inside generic
+      code `T` and `E` are distinct, so the conversion binds to the `T` constructor.
+8. **No `Task<A>` to `Task<B>` (finding 11).**
+   - [C# rule] .NET supports variance only on interfaces and delegates, and only over reference
+      types. `Task<T>` is a class and a union is a struct.
+9. **Two hops in a `Result` (finding 14).**
+   - [spec] This is the chaining rule again: the `Result`'s `implicit operator` is a user-defined
+      conversion, and a union conversion may not feed into one.
+10. **Boxing (finding 15).**
+    - [spec] A union declaration "uses a single object reference for storing its `Value`" and
+       boxes value-type cases on entry, with the intent "to cover the vast majority of use cases
+       quite nicely." A hand-written `[Union]` type with `HasValue` and `TryGetValue` can avoid
+       boxing.
+    - [inference] A non-boxing layout needs a field per value-type case, because the CLR forbids
+       overlapping a reference field with value fields, so every union would grow with its
+       largest cases.
 
 Widening in this codebase is therefore a hand-written exhaustive switch, and a later C# version
 may add a language-level conversion.
