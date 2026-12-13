@@ -110,6 +110,39 @@ the LDM notes or by a language-team member; **[C# rule]** is an existing languag
      overlapping a reference field with value fields, so every union would grow with its largest
      cases.
 
+## Caller-info attributes on case records
+
+`[CallerMemberName]`, `[CallerFilePath]` and `[CallerLineNumber]` on an error record's constructor
+record where the error was created:
+
+```csharp
+public sealed record TimedOut(string Operation,
+    [CallerMemberName] string Origin = "", [CallerFilePath] string File = "", [CallerLineNumber] int Line = 0);
+
+return (Failure)new TimedOut("SELECT users");   // compiles to new TimedOut("SELECT users", "GetUser", "/path/Repository.cs", 25)
+```
+
+1. The compiler writes the values into the `new` as constants, so they cost no stack walk and work
+   unchanged under native AOT, checked by publishing a probe with `PublishAot`.
+2. A union stores the record instance as is, so union conversion, nesting in `Failure`, widening and
+   matching all carry the original values (p21).
+3. The attributes go on case records only; a `union` declaration generates constructors that cannot
+   carry them.
+4. They record one point, the creation site, not the layers the error passed through. An error
+   created by a factory method reports the factory unless the factory forwards its own caller-info
+   parameters.
+5. Positional parameters take part in record equality, so two otherwise equal errors created on
+   different lines compare unequal unless the record defines `Equals` and `GetHashCode` (p21).
+6. `[CallerFilePath]` embeds the build machine's absolute source path in the binary, unless the
+   build maps source paths (`PathMap`, or `ContinuousIntegrationBuild` in CI).
+7. Each error instance grows by 16 bytes for member and line, 24 with the file path; the strings are
+   shared constants.
+
+Every error record's public constructor, deconstruction and `with` expressions gain the extra
+parameters, and each record needs hand-written equality. Logging where an error is handled, under
+the class's `ILogger<T>` category, identifies the origin without that cost when errors are handled
+close to where they start.
+
 ## Guardrails
 
 1. [`Directory.Build.props`](../Directory.Build.props) makes CS8509 and CS8655 errors, so a switch

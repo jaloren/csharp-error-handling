@@ -45,6 +45,10 @@ public class UnionSemanticsTests
         { "p18_result_wrapper_missing_case", ["CS8509"], "ok", null },
         // A flat union with success as a case, chained with an early return.
         { "p19_flat_with_success", None, "Order { Id = 1 }", null },
+        // Caller-info attributes on case records record where the error was created; the values
+        // survive union conversion, nesting and widening, and break record equality unless
+        // Equals is written by hand.
+        { "p21_caller_info", None, "404 missing GetUser:24\n504 SELECT users GetUser p21_caller_info.cs:25\nTrue\nFalse", null },
     };
 
     [Theory]
