@@ -13,10 +13,6 @@ public static class UnionExtensions
 
         public bool IsError => union.Error is not null;
 
-        public bool IsTransient => Innermost(union.Value) is ITransient;
-
-        public TimeSpan? RetryAfter => (Innermost(union.Value) as ITransient)?.RetryAfter;
-
         /// <summary>True for <c>default(TUnion)</c>, which the compiler does not flag.</summary>
         public bool IsDefault => union.Value is null;
 

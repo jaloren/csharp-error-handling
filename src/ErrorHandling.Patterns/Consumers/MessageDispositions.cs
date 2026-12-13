@@ -20,7 +20,7 @@ public static class MessageDispositions
         // Redelivering cannot make a missing user appear or free a taken email.
         UserNotFound e => new DeadLetter(e.Message),
         EmailTaken e => new DeadLetter(e.Message),
-        Failure f when f.IsTransient => new RetryLater(f.RetryAfter),
+        Failure f when f.IsRetryable() => new RetryLater(f.RetryAfter()),
         Failure f => new DeadLetter(f.Error!.Message),
     };
 }

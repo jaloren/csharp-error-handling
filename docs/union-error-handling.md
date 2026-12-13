@@ -17,9 +17,11 @@ public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 
 Each operation's union lists its success type, the domain errors its callers act on, and a nested
 union of infrastructure failures. Each error is a record implementing `IError` (a `Code` and a
-`Message`); one worth retrying implements `ITransient`, which adds `RetryAfter`
+`Message`)
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs), [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)).
-Code generic over every union reads errors through those interfaces, never through a union's cases.
+Code generic over every union reads errors through that interface, never through a union's cases.
+Decisions that depend on the kind of failure, such as whether retrying can help, are exhaustive
+switches over `Failure`, so a new kind of failure forces each one to be made.
 
 ## 2. Switch with expressions, and discard only by decision
 
@@ -125,7 +127,7 @@ nesting goes wrong.
 Bad:
 
 ```csharp
-if (result.Value is ITransient) { … }       // always false: Value holds the Failure, not the TimedOut
+if (result.Value is IError) { … }           // always false: Value holds the Failure, not the TimedOut
 var text = result switch { TimedOut t => … }; // error CS8121: Value never holds a TimedOut directly
 return new TimedOut("GET users");            // error CS0029: conversions don't chain
 ```
@@ -133,7 +135,7 @@ return new TimedOut("GET users");            // error CS0029: conversions don't 
 Good:
 
 ```csharp
-if (result.IsTransient) { … }                    // the extension looks inside nested unions
+if (result.IsError) { … }                        // the extension looks inside nested unions
 var text = result switch { Failure { Value: TimedOut t } => …, … };
 return (Failure)new TimedOut("GET users");
 ```
@@ -143,10 +145,9 @@ exhaustiveness through it (unions findings 2–4).
 
 ## 5. Ask any union about its error with extension members
 
-`IsError`, `Error`, `IsTransient`, `RetryAfter`, `IsDefault`, `EnsureInitialized()` and `Expect<T>()`
-work on every union without knowing its cases, and unwrap nested unions such as `Failure`
-([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)). The retry pipeline,
-the worker's disposition and the HTTP mapping are built on them.
+`IsError`, `Error`, `IsDefault`, `EnsureInitialized()` and `Expect<T>()` work on every union without
+knowing its cases, and unwrap nested unions such as `Failure`
+([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)).
 
 A generic method inside a generic extension block needs the block's type parameter spelled out
 whenever its own is, as in `result.Expect<GetUserResult, User>()`. `Expect<T>` therefore lives in a

@@ -18,11 +18,10 @@ public sealed record CouldNotStart(string FileName, string Reason) : IError
     public string Message => $"{FileName} could not start: {Reason}";
 }
 
-public sealed record ProcessTimedOut(string FileName, TimeSpan After) : ITransient
+public sealed record ProcessTimedOut(string FileName, TimeSpan After) : IError
 {
     public string Code => "process_timed_out";
     public string Message => $"{FileName} ran longer than {After}";
-    public TimeSpan? RetryAfter => null;
 }
 
 public union RunResult(Completed, ExitedWithError, CouldNotStart, ProcessTimedOut);

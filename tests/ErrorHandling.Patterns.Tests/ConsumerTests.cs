@@ -14,7 +14,7 @@ public class ConsumerTests
     public async Task Retry_repeats_transient_results_until_success()
     {
         var store = new FakeUserStore((Failure)new TimedOut("lookup"), (Failure)new Unavailable("db"), Alice);
-        var pipeline = RetryPipelines.RetryTransient<GetUserResult>(maxRetries: 3, delay: TimeSpan.Zero);
+        var pipeline = RetryPipelines.UserLookup(maxRetries: 3, delay: TimeSpan.Zero);
 
         var result = await pipeline.ExecuteAsync(ct => new ValueTask<GetUserResult>(store.GetUser("u1", ct)));
 
@@ -26,7 +26,7 @@ public class ConsumerTests
     public async Task Retry_returns_non_transient_errors_at_once()
     {
         var store = new FakeUserStore(new UserNotFound("u1"));
-        var pipeline = RetryPipelines.RetryTransient<GetUserResult>(maxRetries: 3, delay: TimeSpan.Zero);
+        var pipeline = RetryPipelines.UserLookup(maxRetries: 3, delay: TimeSpan.Zero);
 
         var result = await pipeline.ExecuteAsync(ct => new ValueTask<GetUserResult>(store.GetUser("u1", ct)));
 
@@ -38,7 +38,7 @@ public class ConsumerTests
     public async Task Retry_does_not_retry_exceptions()
     {
         var calls = 0;
-        var pipeline = RetryPipelines.RetryTransient<GetUserResult>(maxRetries: 3, delay: TimeSpan.Zero);
+        var pipeline = RetryPipelines.UserLookup(maxRetries: 3, delay: TimeSpan.Zero);
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await pipeline.ExecuteAsync<GetUserResult>(_ =>

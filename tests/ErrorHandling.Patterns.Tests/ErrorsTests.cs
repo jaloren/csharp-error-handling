@@ -11,21 +11,30 @@ public class ErrorsTests
     {
         GetUserResult result = (Failure)new TimedOut("lookup", TimeSpan.FromSeconds(2));
 
-        Assert.False(result.Value is ITransient);
-        Assert.True(result.IsTransient);
+        Assert.False(result.Value is IError);
         Assert.True(result.IsError);
-        Assert.Equal(TimeSpan.FromSeconds(2), result.RetryAfter);
         Assert.Equal("timed_out", result.Error!.Code);
     }
 
     [Fact]
-    public void Success_is_neither_error_nor_transient()
+    public void Success_is_not_an_error()
     {
         GetUserResult result = new User("u1", "a@example.com");
 
         Assert.False(result.IsError);
-        Assert.False(result.IsTransient);
-        Assert.Null(result.RetryAfter);
+        Assert.Null(result.Error);
+    }
+
+    [Fact]
+    public void Failure_decides_which_kinds_are_worth_retrying()
+    {
+        Failure timedOut = new TimedOut("lookup", TimeSpan.FromSeconds(2));
+        Failure unauthorized = new Unauthorized("db");
+
+        Assert.True(timedOut.IsRetryable());
+        Assert.Equal(TimeSpan.FromSeconds(2), timedOut.RetryAfter());
+        Assert.False(unauthorized.IsRetryable());
+        Assert.Null(unauthorized.RetryAfter());
     }
 
     [Fact]

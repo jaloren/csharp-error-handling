@@ -42,8 +42,8 @@ public class BoundaryTests
 
         var result = await new HttpUserClient(client).GetUser("u1", CancellationToken.None);
 
-        Assert.True(result.IsTransient);
-        Assert.Equal(TimeSpan.FromSeconds(7), result.RetryAfter);
+        var unavailable = Assert.IsType<Unavailable>(Assert.IsType<Failure>(result.Value).Value);
+        Assert.Equal(TimeSpan.FromSeconds(7), unavailable.RetryAfter);
     }
 
     [Fact]

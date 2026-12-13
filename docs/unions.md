@@ -28,7 +28,7 @@ The probes below use `union A(X, Y); union B(A, Z); union C(X, Y, Z);`.
 | 9 | `default(C)` holds `Value == null`. The compiler warns (CS8655) only when flow analysis sees the default; a parameter, field or array element holding one gets no warning, and the switch throws `SwitchExpressionException`. | p10 |
 | 10 | `union R<T, E>(T, E)` compiles, but `R<string, string> r = "a"` is ambiguous (CS0457). Inside generic code the conversion compiles. | p11, p12 |
 | 11 | `return x;` in an `async Task<U>` method converts `x` to `U`. `Task<A>` does not convert to `Task<B>`. | p13, p14 |
-| 12 | A union can implement an interface and declare members. A helper constrained `where U : IUnion` can test `u.Value is ITransient` on any union. | p15 |
+| 12 | A union can implement an interface and declare members. A helper constrained `where U : IUnion` can test `u.Value` against an interface the case types implement, on any union. | p15 |
 | 13 | A `Result<T, E>(Ok<T>, Err<E>)` union with user-defined implicit operators accepts `return order;`, and `Err<E>(OutOfStock s)` matches into the nested error union with exact exhaustiveness. | p16, p18 |
 | 14 | In that `Result`, `return new OutOfStock(…)` is CS0029: case to `E` to `Result` is two hops, so every error return needs a cast to `E`. | p17 |
 | 15 | A value-type case is boxed on entry, about 25 bytes per `int`. Record cases are heap objects anyway. | p20 |

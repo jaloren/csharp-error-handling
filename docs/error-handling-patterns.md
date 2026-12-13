@@ -296,16 +296,20 @@ it retries our bugs, and never retries a `TimedOut` returned as a value.
 Good:
 
 ```csharp
-ShouldHandle = new PredicateBuilder<TUnion>().HandleResult(result => result.IsTransient),
-DelayGenerator = args => ValueTask.FromResult(
-    args.Outcome.Exception is null ? args.Outcome.Result!.RetryAfter : null),
+RetryPipelines.RetryWhen<GetUserResult>(
+    shouldRetry: result => result is Failure f && f.IsRetryable(),
+    retryAfter: result => result is Failure f ? f.RetryAfter() : null,
+    maxRetries: 3,
+    delay: TimeSpan.FromMilliseconds(200));
 ```
 
-One pipeline serves every operation: it retries while the result is transient, waits for the
-error's `RetryAfter` when it has one, and lets exceptions through
-([`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs)). A queue worker
+The pipeline retries only results the caller says are worth another attempt, waits as long as the
+failure asks when it says, and lets exceptions through
+([`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs)). Which failures are
+worth retrying is an exhaustive switch over `Failure`, so a new kind of failure does not compile until
+someone decides ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs)). A queue worker
 decides the same way: success acks, a domain error dead-letters because redelivery cannot change it,
-and a transient failure retries
+and a retryable failure retries
 ([`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs)).
 
 ## 11. Keep the system running
