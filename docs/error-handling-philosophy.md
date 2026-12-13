@@ -60,8 +60,8 @@ Use the simplest mechanism that still makes the failure impossible to overlook.
 1. **Absence is a nullable return.** A lookup whose only failure is "not there" returns a nullable
    value, because that is the C# convention for absent data. Nullable warnings are build errors in
    this repository, so a caller cannot use the result unchecked.
-2. **Use a try-method only when an API calls for one,** such as a framework that expects a
-   `TryParse`. Choosing one for speed is premature optimization.
+2. **Try-methods are fine where they fit,** such as a parse or lookup whose only failure is
+   "couldn't" and whose caller doesn't need a reason. Choose one for that fit, not for speed.
 3. **For a run of similar steps, an object can remember the first failure.** Writing a file or
    building a document often takes many calls in a row. Rather than checking each one, the object
    stops doing work after the first failure and reports it once at the end. Use this only where
