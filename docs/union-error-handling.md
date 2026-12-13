@@ -12,10 +12,13 @@ compiler, including the numbered findings cited below, is in the [unions referen
 
 ### 1.1 A union lists an operation's outcomes
 
-An operation's union has one case for success and one case per outcome its callers act on
-differently. Each case is its own type, usually a record carrying what the caller needs to act. If
-two outcomes always get the same handling, they can share a case; if a caller ever needs to tell them
-apart, they need separate cases. Nothing unites error cases across domains: no common interface or
+An operation's union has a case for each outcome its callers act on differently, successes and
+failures alike. Sometimes that is one success and one failure. Often an operation can succeed in
+several ways a caller needs to tell apart, such as creating a record, updating it or finding nothing
+to change, just as it can fail in several, and each of those outcomes gets its own case. Each case
+is its own type, usually a record carrying what the caller needs to act. If two outcomes always get
+the same handling, they can share a case; if a caller ever needs to tell them apart, they need
+separate cases. Nothing unites error cases across domains: no common interface or
 base type, because what an error means depends on where it happens.
 
 ### 1.2 Group failures that callers usually treat alike
@@ -33,15 +36,16 @@ avoid: every caller then handles errors its operation can never return.
 
 A switch expression over a union fails to compile when it misses a case, so adding a case lists every
 place that has to decide what it means. A `switch` statement gets no such check. A discard arm, or
-taking the success case with `is` and doing nothing otherwise, is a statement that the remaining
+taking one case with `is` and doing nothing otherwise, is a statement that the remaining
 cases, including ones added later, need no handling there; write one only where that is true.
 
 ### 1.4 Pass errors up by widening
 
 No union converts to another, so passing a callee's errors into a caller's union takes an explicit
 mapping: a switch with one arm per callee case. The switch stops compiling when the callee gains a
-case the caller lacks. When several places widen the same pair of unions and both succeed with the
-same type, the mapping can live once on the caller's union as an implicit conversion.
+case the caller lacks. When several places widen the same pair of unions and every callee case,
+successes included, has a place in the caller's union, the mapping can live once on the caller's
+union as an implicit conversion.
 
 ### 1.5 Look inside a nested union explicitly
 
