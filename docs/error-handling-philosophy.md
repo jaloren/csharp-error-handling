@@ -49,9 +49,9 @@ Context decides most questions, so the patterns give examples and reasons rather
    possible where callers need to respond differently.
 4. **Passing an error up unchanged is a decision too.** Restating a failure in the caller's terms
    without losing what it says is not dodging it.
-5. **How much context an error carries depends on the situation.** Where the error is handled, log
-   it under the class that handled it, with its details as structured fields; that records where it
-   came from without burdening every error with tracing data.
+5. **An error carries the context its handler needs.** How much that is depends on the situation.
+   Explaining where an error came from is the job of whoever handles it, through the system's normal
+   reporting, not something every error drags along with it.
 
 ## 3. Choosing the mechanism
 
