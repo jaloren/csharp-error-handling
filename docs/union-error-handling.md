@@ -1,79 +1,139 @@
 # Error handling with unions
 
-When an operation can fail in several ways its callers tell apart, it returns a union. This page
-covers how to shape those unions and work with them; the [patterns](error-handling-patterns.md) cover
-when to return, throw, handle or pass up an error, and the [philosophy](error-handling-philosophy.md)
-wins over both. How unions behave in the compiler, including the numbered findings cited below, is in
-the [unions reference](unions.md). Working code is in
-[`src/ErrorHandling.Patterns`](../src/ErrorHandling.Patterns).
+When an operation can fail in several ways its callers tell apart, it can return a union of its
+outcomes. Section 1 describes the patterns for designing and using those unions in general terms.
+Section 2 walks through one worked example, a small user store, to show each pattern in code; it is
+an illustration, not a template, and your domain's unions will look different. The
+[patterns](error-handling-patterns.md) cover when to return, throw, handle or pass up an error, the
+[philosophy](error-handling-philosophy.md) wins over both pages, and how unions behave in the
+compiler, including the numbered findings cited below, is in the [unions reference](unions.md).
 
-## 1. Shape a result union
+## 1. The patterns
+
+### 1.1 A union lists an operation's outcomes
+
+An operation's union has one case for success and one case per outcome its callers act on
+differently. Each case is its own type, usually a record carrying what the caller needs to act. If
+two outcomes always get the same handling, they can share a case; if a caller ever needs to tell them
+apart, they need separate cases. Nothing unites error cases across domains: no common interface or
+base type, because what an error means depends on where it happens.
+
+### 1.2 Group failures that callers usually treat alike
+
+Some failures come in families that most callers handle the same way, such as the ways a dependency
+can fail. Such a family can be its own union, nested as a single case in each operation that can
+produce it. Callers that don't care which member occurred handle the family in one arm; callers that
+do can still match each member. The grouping follows the domain and its dependencies, so a system
+usually has several of these families, and an operation includes only the ones it can produce.
+Flattening the members into the operation's union instead makes them plainer to match but costs an
+arm per member wherever errors are passed up. One family for the whole application is the shape to
+avoid: every caller then handles errors its operation can never return.
+
+### 1.3 Match with switch expressions, and ignore cases only by decision
+
+A switch expression over a union fails to compile when it misses a case, so adding a case lists every
+place that has to decide what it means. A `switch` statement gets no such check. A discard arm, or
+taking the success case with `is` and doing nothing otherwise, is a statement that the remaining
+cases, including ones added later, need no handling there; write one only where that is true.
+
+### 1.4 Pass errors up by widening
+
+No union converts to another, so passing a callee's errors into a caller's union takes an explicit
+mapping: a switch with one arm per callee case. The switch stops compiling when the callee gains a
+case the caller lacks. When several places widen the same pair of unions and both succeed with the
+same type, the mapping can live once on the caller's union as an implicit conversion.
+
+### 1.5 Look inside a nested union explicitly
+
+A nested union is stored whole inside its parent, so a type test or conversion on the parent never
+sees the nested union's members. Matching a member, returning one, or asking a question about one
+always goes through the nested union by name.
+
+### 1.6 Ask questions about a family with a switch over it
+
+A question that spans the members of a failure family, such as whether retrying could help or what
+message to show, is a function that switches over the family's members. Because the switch is
+exhaustive, adding a member forces every such question to be answered for it.
+
+### 1.7 Use an enum case for outcomes that carry no data
+
+When outcomes are a short list of names with nothing attached, an enum case says each in one word,
+like a set of status codes that reads as English. It works for failures and successes alike. Match
+the values that need their own handling, then take the rest as the enum type. A new enum value does
+not break the build the way a new record case does, so switch to records once an outcome needs data.
+
+### 1.8 Map a union to a transport explicitly
+
+An HTTP endpoint, a queue or any other transport gets an explicit mapping from each case to its own
+representation, such as a status code. Handing the union to a framework to serialize loses the
+difference between success and failure.
+
+### 1.9 Guard against the default union
+
+A union is a struct, so its default value holds no case at all and the compiler does not notice.
+Where a default can enter, such as a field, an array element or deserialized input, check for it
+before switching.
+
+## 2. A worked example: a user store
+
+The code below is in [`src/ErrorHandling.Patterns`](../src/ErrorHandling.Patterns) and tested in
+[`tests/ErrorHandling.Patterns.Tests`](../tests/ErrorHandling.Patterns.Tests). It is one way to apply
+section 1 to one small domain; the names, the groupings and the choices about what to retry are this
+example's, not rules.
+
+### 2.1 The outcomes and a failure family (1.1, 1.2)
+
+The store looks users up and changes their email. Its dependencies, a database and an HTTP API, can
+time out, be unavailable, or reject our credentials, and most callers treat those alike, so the
+example groups them into a family called `Failure`:
 
 ```csharp
 public union Failure(TimedOut, Unavailable, Unauthorized);
+
 public union GetUserResult(User, UserNotFound, Failure);
 public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure);
 ```
 
-This is an example of a common shape, not a template every operation follows. These operations
-belong to one domain, users, and call the same kinds of dependencies, so each union lists its
-success type, the user domain's errors, and `Failure`, a union of the infrastructure failures those
-dependencies produce. You will use this shape often, because most operations that call a database or
-another service fail in some of the same ways. An operation in another domain lists that domain's
-errors, and includes `Failure` only if its dependencies fail the same way.
-
-Each case is a record carrying what its callers need
+`UserNotFound` and `EmailTaken` are the user domain's own outcomes and stay direct cases. `Failure`
+is a shape this example uses often because every operation here calls the same dependencies; an
+operation that talks only to a subprocess would have a different family, or none
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs), [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)).
-No interface or base type unites error cases across domains. A question asked across kinds of
-failure, such as whether retrying can help or what message to show, is an exhaustive switch over
-`Failure`, so a new kind of failure forces every such question to be answered for it.
+The same lookup grouped other ways, with a family per dependency or with every failure flattened, is
+in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs), next to the
+application-wide `AppError` union that 1.2 says to avoid.
 
-## 2. Switch with expressions, and discard only by decision
+### 2.2 Matching at the HTTP edge (1.3, 1.5, 1.8)
 
-Bad:
-
-```csharp
-return result switch
-{
-    User u => TypedResults.Ok(u),
-    UserNotFound e => Problem(StatusCodes.Status404NotFound, e),
-    _ => Problem(StatusCodes.Status500InternalServerError),
-};
-```
-
-Every error here needs its own response, yet when `EmailTaken` joins the union it silently becomes a
-500. The `_` arm switched off the check that would have flagged it. A `switch` statement does the
-same, because the compiler never checks it for exhaustiveness (unions finding 8), so code review asks
-for a switch expression instead.
-
-Good:
+The endpoint maps every case to a response in one switch expression:
 
 ```csharp
-return result switch
+public static IResult ToHttp(this ChangeEmailResult result) => result switch
 {
     User user => TypedResults.Ok(user),
-    UserNotFound e => Problem(StatusCodes.Status404NotFound, e),
-    EmailTaken e => Problem(StatusCodes.Status409Conflict, e),
+    UserNotFound e => Problem(StatusCodes.Status404NotFound, e.Code, e.Message),
+    EmailTaken e => Problem(StatusCodes.Status409Conflict, e.Code, e.Message),
     Failure f => f.ToHttp(),
+};
+
+public static IResult ToHttp(this Failure failure) => failure switch
+{
+    TimedOut e => Problem(StatusCodes.Status504GatewayTimeout, e.Code, e.Message),
+    Unavailable e => Problem(StatusCodes.Status503ServiceUnavailable, e.Code, e.Message),
+    Unauthorized e => Problem(StatusCodes.Status502BadGateway, e.Code, e.Message),
 };
 ```
 
-[`Directory.Build.props`](../Directory.Build.props) makes a missed case a build error, so adding a
-case lists every place that must decide what it means. A discard arm is right where every unlisted
-case, including ones added later, needs no handling, and the same holds for taking the success case
-with `is` and doing nothing otherwise:
+The family is handled as one arm, then mapped member by member once, for every endpoint
+([`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs)). Writing `TimedOut t =>`
+directly against `ChangeEmailResult` would not compile (CS8121), because the timeout sits inside
+`Failure`; reaching it from the outer union takes `Failure { Value: TimedOut t }`, and returning one
+takes `(Failure)new TimedOut(…)`, since conversions do not chain (unions findings 2–4). Returning the
+union from the endpoint instead of mapping it would send a missing user to the client as a 200.
 
-```csharp
-if (await cache.Lookup(id, ct) is User user)
-{
-    Warm(user);   // a failed lookup just means nothing to warm
-}
-```
+### 2.3 Passing a lookup's errors up (1.4)
 
-## 3. Widen to pass errors up
-
-No union converts to another (unions finding 5), so passing a callee's errors to a caller takes a
-switch:
+Changing an email needs the user first, and it has no better answer than its own caller for a lookup
+that fails, so it widens the lookup's result:
 
 ```csharp
 var got = await store.GetUser(id, ct);
@@ -90,163 +150,34 @@ static ChangeEmailResult Widen(GetUserResult result) => result switch
 };
 ```
 
-All of `Failure` passes in one arm, and the switch stops compiling when the callee gains a case the
-caller lacks. When the two unions have different success types, the source's success arm is
-unreachable after the `is not` test and throws `UnreachableException`. In async code, await before
-widening, since `Task<A>` never converts to `Task<B>`.
+The whole `Failure` family passes in one arm. Because both unions succeed with `User`, the example
+could instead declare the mapping once on `ChangeEmailResult` as an implicit conversion and write
+`return got;`; it stays exhaustive (probes p22, p22b).
 
-When several places widen the same union into the same caller's union, and both succeed with the same
-type, the switch can live on the target union as an implicit operator, so each call site returns the
-callee's result directly:
+### 2.4 Deciding what to retry (1.6)
+
+The example decides that timeouts and unavailability are worth retrying and rejected credentials are
+not, as a switch over `Failure`:
 
 ```csharp
-public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure)
+public static bool IsRetryable(this Failure failure) => failure switch
 {
-    public static implicit operator ChangeEmailResult(GetUserResult result) => result switch
-    {
-        User u => u,
-        UserNotFound e => e,
-        Failure f => f,
-    };
-}
-
-var got = await store.GetUser(id, ct);
-if (got is not User user)
-{
-    return got;   // widened by the operator
-}
+    TimedOut => true,
+    Unavailable => true,
+    Unauthorized => false,
+};
 ```
 
-The operator applies at `return` in ordinary and async methods and at assignment, and its switch is
-still checked: a case added to `GetUserResult` breaks the build until the operator handles it
-(probes p22, p22b). The cost is that the mapping is no longer visible where the error is passed up,
-and the target union carries one operator per union that widens into it. When the success types
-differ, keep the explicit `Widen`: the operator would have to throw for the source's success case,
-and an implicit conversion that can throw is a trap.
+The retry pipeline and the queue worker both ask this question, so a new member of `Failure` does not
+compile until someone decides whether retrying it helps
+([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs),
+[`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs),
+[`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs)).
 
-## 4. Reach into `Failure` deliberately
+### 2.5 Statuses as enums (1.7)
 
-Failures sit one level down, inside `Failure`. Each is still its own type, but code that forgets the
-nesting goes wrong.
-
-Bad:
-
-```csharp
-if (result.Value is TimedOut) { … }          // always false: Value holds the Failure, not the TimedOut
-var text = result switch { TimedOut t => … }; // error CS8121: Value never holds a TimedOut directly
-return new TimedOut("GET users");            // error CS0029: conversions don't chain
-```
-
-Good:
-
-```csharp
-if (result is Failure { Value: TimedOut }) { … }
-var text = result switch { Failure { Value: TimedOut t } => …, … };
-return (Failure)new TimedOut("GET users");
-```
-
-Matching a specific failure takes the `Failure { Value: … }` pattern, and the compiler checks
-exhaustiveness through it (unions findings 2–4).
-
-## 5. Extension members for every union
-
-`IsDefault`, `EnsureInitialized()` and `Expect<T>()` work on every union without knowing its cases
-([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)). `Expect<T>()` unwraps
-nested unions such as `Failure`, so the exception it throws carries the failure itself.
-
-A generic method inside a generic extension block needs the block's type parameter spelled out
-whenever its own is, as in `result.Expect<GetUserResult, User>()`. `Expect<T>` therefore lives in a
-non-generic `extension(IUnion)` block, which boxes the union, so callers write
-`result.Expect<User>()`.
-
-## 6. Never return a union from an endpoint
-
-Bad:
-
-```csharp
-app.MapGet("/users/{id}", (string id, IUserStore store, CancellationToken ct) => store.GetUser(id, ct));
-```
-
-ASP.NET Core serializes whichever case the union holds, with status 200, so a missing user reaches
-the client as a successful response with an error body.
-
-Good:
-
-```csharp
-app.MapGet("/users/{id}", async (string id, IUserStore store, CancellationToken ct) =>
-    (await store.GetUser(id, ct)).ToHttp());
-```
-
-`ToHttp` is an exhaustive switch like section 2's. `Failure` maps once for every endpoint: `TimedOut`
-to 504, `Unavailable` to 503, and `Unauthorized` to 502, since a dependency rejecting our credentials
-is not the caller's fault ([`HttpMapping.cs`](../src/ErrorHandling.Patterns/Consumers/HttpMapping.cs)).
-
-## 7. Guard against default unions
-
-Bad:
-
-```csharp
-private GetUserResult _cached;   // default: holds no case at all
-
-var text = _cached switch { User u => …, UserNotFound e => …, Failure f => … };   // throws at run time
-```
-
-A union is a struct, so a field, an array element or a deserialized payload can hold
-`default(GetUserResult)`, which holds no case. The compiler does not warn, and the exhaustive switch
-throws `SwitchExpressionException` (unions finding 9).
-
-Good:
-
-```csharp
-var text = _cached.EnsureInitialized() switch { … };   // throws InvalidOperationException naming the union
-```
-
-Call `EnsureInitialized()` wherever a default can enter, so the failure names the problem.
-
-## 8. Choose failure granularity per context
-
-How failures are grouped is chosen where they are used, never fixed for the whole system. The
-options below are examples of shapes you will meet often, each shown on the same user lookup in
-[`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs).
-
-One `Failure` union fits where callers do not tell failures apart. It passes every failure up in one
-arm, but a switch must list failures an operation cannot produce, such as `Unauthorized` for a
-subprocess:
-
-```csharp
-public union Failure(TimedOut, Unavailable, Unauthorized);
-public union GetUserResult(User, UserNotFound, Failure);
-```
-
-One failure union per kind of dependency keeps propagation at one arm and lists only failures that
-can happen; an operation calling two kinds of dependency carries both:
-
-```csharp
-public union DbFailure(TimedOut, Unavailable, Deadlock);
-public union GetUserResult(User, UserNotFound, DbFailure);
-```
-
-Making every failure a direct case removes the nesting, so matching and returning are as plain as for
-domain errors, but every widening switch needs an arm per failure:
-
-```csharp
-public union GetUserResult(User, UserNotFound, TimedOut, Unavailable, Deadlock);
-```
-
-One error union for the whole application is the shape to avoid. It needs no widening at all, but
-every caller must handle errors its operation can never return, and the union grows with every
-domain added. No error shape fits every domain
-([philosophy, section 2](error-handling-philosophy.md#2-judgment-over-rules)):
-
-```csharp
-public union AppError(UserNotFound, EmailTaken, TimedOut, Unavailable, Unauthorized /* , every other domain's errors */);
-public union GetUserResult(User, AppError);
-```
-
-## 9. Use an enum case for statuses that carry no data
-
-When the outcomes are a short list of names with nothing attached, an enum case says each one in a
-word, like a set of status codes that reads as English. It works for failures and for successes
+Signing in can be refused for reasons that carry no data, and a sync succeeds in one of three ways;
+the example names each with an enum case
 ([`Statuses.cs`](../src/ErrorHandling.Patterns/Statuses/Statuses.cs)):
 
 ```csharp
@@ -255,12 +186,7 @@ public union SignInResult(Session, SignInRejected, Failure);
 
 public enum Synced { Created, Updated, Unchanged }
 public union SyncUserResult(Synced, Failure);
-```
 
-A record per reason would say the same thing with four types and no data in any of them. Match the
-values that need their own handling, then take the rest as the enum type:
-
-```csharp
 return result switch
 {
     Session s => $"signed in {s.UserId}",
@@ -271,17 +197,26 @@ return result switch
 ```
 
 The `SignInRejected reason` arm covers every value the enum can hold, so the switch compiles without
-warnings. Listing each value instead raises CS8524, because an enum can hold values it doesn't name,
-and a new enum value doesn't break the build the way a new record case does. Use a record case once
-an outcome needs data, such as the time a lock expires.
+warnings; listing each value instead raises CS8524.
 
-## 10. `Result<T, E>`: avoid as the general return type
+### 2.6 A cached result (1.9)
+
+A field of type `GetUserResult` starts as `default(GetUserResult)`, which holds no case, and an
+exhaustive switch over it throws `SwitchExpressionException` (unions finding 9). The example checks
+first, so the failure names the problem:
+
+```csharp
+var text = _cached.EnsureInitialized() switch { … };
+```
+
+`EnsureInitialized()` and the escalation helper `Expect<T>()` are extension members on every union
+([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)).
+
+## 3. `Result<T, E>`: avoid as the general return type
 
 A generic `Result<T, E>` with `Ok<T>` and `Err<E>` cases works in C# 15
 ([`Result.cs`](../src/ErrorHandling.Patterns/ResultWrapper/Result.cs)), but as the return type of
-every operation it costs more than it gives.
-
-Bad, as the general type:
+every operation it costs more than it gives:
 
 ```csharp
 public Result<User, GetUserError> Find(string id) =>
@@ -297,12 +232,9 @@ var text = Find(id) switch
 
 Every error, domain errors included, sits one level down: each return needs a cast and each match
 goes two levels deep. Its selling point, chaining with `Bind`, needs one error type, so steps with
-different errors go through `MapError` first, which is the same widening switch as section 3.
-Retries, HTTP mapping and workers switch over the cases they care about directly, so nothing here
-needs what a `Result` adds.
-
-Good, as a local helper: a long pipeline of steps that share one error type, such as a parser, where
-`Bind` replaces a run of early returns:
+different errors go through `MapError` first, which is the same widening switch as 1.4. A `Result`
+earns its place as a helper local to a long pipeline of steps that share one error type, such as a
+parser, where `Bind` replaces a run of early returns:
 
 ```csharp
 Parse(text).Bind(Normalize).Bind(Validate).Bind(Resolve)
