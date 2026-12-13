@@ -1,9 +1,14 @@
 # Error-handling philosophy
 
-This is what error handling in this repository is for and how to judge a design against it. The
-[patterns](error-handling-patterns.md) and the [unions reference](unions.md) apply it; where they
-conflict with this page, this page wins. That includes arguing against unions where they serve these
-beliefs worse than something else.
+Every operation that can fail is written for its failures as carefully as for its success. Whoever
+calls it looks at what came back, decides right there what that outcome means, and only then moves
+on, so a failed result is never carried forward as if it were a good one. The failure path is part
+of the design, read and reviewed like the main path, because that is where a system spends its worst
+day.
+
+This page is how to judge any error-handling design in this repository. The
+[patterns](error-handling-patterns.md) apply it, and where they disagree with it, this page wins,
+including when the usual mechanism serves these beliefs worse than another one would.
 
 ## 1. What we believe
 
@@ -35,44 +40,34 @@ Context decides most questions, so the patterns give examples and reasons rather
 
 1. **What a layer does with an error depends on the domain:** recover, translate it into the
    layer's own terms, pass it up, or a mix of these. No single rule fits every layer.
-2. **Ignoring a failure is fine when it is a decision.** When only success matters, use it if it is
-   there and do nothing otherwise:
+2. **Ignoring a failure is fine when it is a decision.** Sometimes only success matters: use the
+   result if it is there and do nothing otherwise. What matters is that someone chose to ignore the
+   failure, and the code shows that choice, rather than the failure going unnoticed.
+3. **Callers must be able to tell failures apart when it matters.** How finely failures are
+   distinguished is chosen per context. Treating them as one is fine where every caller handles them
+   alike; telling them apart, with the compiler confirming each kind is handled, must always be
+   possible where callers need to respond differently.
+4. **Passing an error up unchanged is a decision too.** Restating a failure in the caller's terms
+   without losing what it says is not dodging it.
+5. **How much context an error carries depends on the situation.** Where the error is handled, log
+   it under the class that handled it, with its details as structured fields; that records where it
+   came from without burdening every error with tracing data.
 
-   ```csharp
-   if (await cache.Lookup(id, ct) is User user)
-   {
-       Warm(user);
-   }
-   ```
+## 3. Choosing the mechanism
 
-   A discard arm (`_ =>`) is the same decision in a switch: that any case not listed, including ones
-   added later, needs no handling here. Make it only where that is true.
-3. **Granularity is chosen per context.** A single coarse `Failure` is fine where callers do not
-   tell failures apart. Fine-grained failure types must always be possible, because switching on a
-   type, with the compiler checking every case, is how code knows which situation it is in and
-   handles each one differently.
-4. **A widening switch is a mapping, not a dodge.** It carries the same data into the caller's
-   union; passing a group of failures up in one arm is still an explicit, checked decision.
-5. **How much context an error carries depends on the situation.** C# has no good way to attach a
-   trace to an error value, so the origin is reported by logging where the error is handled, under
-   the class's `ILogger<T>` category, with the error's fields as structured properties. Caller-info
-   attributes on every error record cost more in API noise than they give
-   ([unions reference](unions.md#caller-info-attributes-on-case-records)).
+Use the simplest mechanism that still makes the failure impossible to overlook.
 
-## 3. Where unions are not the tool
-
-1. **Absence is a nullable return.** A lookup whose only failure is "not there" returns `User?`,
-   because that is the C# community's convention for absence of data. Nullable warnings are build
-   errors in this repository, so a caller cannot dereference the result unchecked.
-2. **`bool TryX(out T)` is for API reasons only,** such as a framework contract: implementing
-   `IParsable<T>` requires a static `TryParse`. Performance alone is not a reason; allocation is
-   measured before it is optimized.
-3. **An object that records the first failure suits writers, builders and parsers.** It turns later
-   calls into no-ops and reports once at the end. It fits where the calls are alike and skipping the
-   rest after a failure is harmless, never where steps have side effects.
-4. **No failure kind always throws.** Each adapter around code we don't own decides, in its context,
-   whether a failure becomes a value some caller can act on or keeps throwing because nothing can.
-5. **`Result<T, E>` is a local helper, not the return type of every operation.** It earns its place
-   in a long pipeline of steps that share one error type
-   ([patterns, section 14](error-handling-patterns.md#14-resultt-e-avoid-as-the-general-return-type)).
+1. **Absence is a nullable return.** A lookup whose only failure is "not there" returns a nullable
+   value, because that is the C# convention for absent data. Nullable warnings are build errors in
+   this repository, so a caller cannot use the result unchecked.
+2. **`bool TryX(out T)` is for API reasons only,** such as a framework contract that requires a
+   `TryParse`. Performance alone is not a reason; allocation is measured before it is optimized.
+3. **An object that records its first failure suits writers, builders and parsers.** Later calls do
+   nothing and the failure is reported once at the end. It fits where the calls are alike and
+   skipping the rest after a failure is harmless, never where steps have side effects.
+4. **No kind of failure always throws.** Each adapter around code we don't own decides, in its
+   context, whether a failure becomes a value some caller can act on or keeps throwing because
+   nothing can.
+5. **A generic result wrapper is a local helper,** for a long pipeline of steps that share one error
+   type, not the return type of every operation.
 6. **Closed record hierarchies are not used.**
