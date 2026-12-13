@@ -18,10 +18,32 @@ several ways a caller needs to tell apart, such as creating a record, updating i
 to change, just as it can fail in several, and each of those outcomes gets its own case. Each case
 is its own type, usually a record carrying what the caller needs to act. If two outcomes always get
 the same handling, they can share a case; if a caller ever needs to tell them apart, they need
-separate cases. Nothing unites error cases across domains: no common interface or
-base type, because what an error means depends on where it happens.
+separate cases. Error cases from different domains can share an interface or base type where they
+genuinely mean the same thing to every caller that sees them, but that takes care: a shared type that
+every domain's errors are pushed into is the shape the
+[philosophy](error-handling-philosophy.md#2-judgment-over-rules) warns against, because what an error
+means depends on where it happens.
 
-### 1.2 Group failures that callers usually treat alike
+### 1.2 Several successes: one union, or a success union and a failure union
+
+When an operation has several success cases, there are two ways to arrange them.
+
+The usual one is a single union: every success is a direct case, beside one failure case, which may
+itself be a nested failure family. A caller destructures one union, and each success matches as
+plainly as any other case. Its cost shows when a caller only wants to know whether the operation
+succeeded: it has to name every success case, and must be updated when one is added.
+
+The other splits the outcomes into a union of successes and a union of failures, inside an outer
+union with those two cases. A caller destructures twice, once to pick a side and again within it.
+"Did it succeed?" becomes one type test, and code that handles only successes, such as auditing or
+collecting a batch's results, can take the success union as its parameter. The cost is the nesting of
+1.6 on both sides: every success return needs a cast to its side's union, and every match goes two
+levels deep.
+
+Either is valid. Start with the single union, and split once callers keep needing to treat all the
+successes, or all the failures, as one.
+
+### 1.3 Group failures that callers usually treat alike
 
 Some failures come in families that most callers handle the same way, such as the ways a dependency
 can fail. Such a family can be its own union, nested as a single case in each operation that can
@@ -32,14 +54,14 @@ Flattening the members into the operation's union instead makes them plainer to 
 arm per member wherever errors are passed up. One family for the whole application is the shape to
 avoid: every caller then handles errors its operation can never return.
 
-### 1.3 Match with switch expressions, and ignore cases only by decision
+### 1.4 Match with switch expressions, and ignore cases only by decision
 
 A switch expression over a union fails to compile when it misses a case, so adding a case lists every
 place that has to decide what it means. A `switch` statement gets no such check. A discard arm, or
 taking one case with `is` and doing nothing otherwise, is a statement that the remaining
 cases, including ones added later, need no handling there; write one only where that is true.
 
-### 1.4 Pass errors up by widening
+### 1.5 Pass errors up by widening
 
 No union converts to another, so passing a callee's errors into a caller's union takes an explicit
 mapping: a switch with one arm per callee case. The switch stops compiling when the callee gains a
@@ -47,32 +69,32 @@ case the caller lacks. When several places widen the same pair of unions and eve
 successes included, has a place in the caller's union, the mapping can live once on the caller's
 union as an implicit conversion.
 
-### 1.5 Look inside a nested union explicitly
+### 1.6 Look inside a nested union explicitly
 
 A nested union is stored whole inside its parent, so a type test or conversion on the parent never
 sees the nested union's members. Matching a member, returning one, or asking a question about one
 always goes through the nested union by name.
 
-### 1.6 Ask questions about a family with a switch over it
+### 1.7 Ask questions about a family with a switch over it
 
 A question that spans the members of a failure family, such as whether retrying could help or what
 message to show, is a function that switches over the family's members. Because the switch is
 exhaustive, adding a member forces every such question to be answered for it.
 
-### 1.7 Use an enum case for outcomes that carry no data
+### 1.8 Use an enum case for outcomes that carry no data
 
 When outcomes are a short list of names with nothing attached, an enum case says each in one word,
 like a set of status codes that reads as English. It works for failures and successes alike. Match
 the values that need their own handling, then take the rest as the enum type. A new enum value does
 not break the build the way a new record case does, so switch to records once an outcome needs data.
 
-### 1.8 Map a union to a transport explicitly
+### 1.9 Map a union to a transport explicitly
 
 An HTTP endpoint, a queue or any other transport gets an explicit mapping from each case to its own
 representation, such as a status code. Handing the union to a framework to serialize loses the
 difference between success and failure.
 
-### 1.9 Guard against the default union
+### 1.10 Guard against the default union
 
 A union is a struct, so its default value holds no case at all and the compiler does not notice.
 Where a default can enter, such as a field, an array element or deserialized input, check for it
@@ -85,7 +107,7 @@ The code below is in [`src/ErrorHandling.Patterns`](../src/ErrorHandling.Pattern
 section 1 to one small domain; the names, the groupings and the choices about what to retry are this
 example's, not rules.
 
-### 2.1 The outcomes and a failure family (1.1, 1.2)
+### 2.1 The outcomes and a failure family (1.1, 1.3)
 
 The store looks users up and changes their email. Its dependencies, a database and an HTTP API, can
 time out, be unavailable, or reject our credentials, and most callers treat those alike, so the
@@ -104,9 +126,9 @@ operation that talks only to a subprocess would have a different family, or none
 ([`Errors.cs`](../src/ErrorHandling.Patterns/Errors/Errors.cs), [`Users.cs`](../src/ErrorHandling.Patterns/Users/Users.cs)).
 The same lookup grouped other ways, with a family per dependency or with every failure flattened, is
 in [`Granularity.cs`](../src/ErrorHandling.Patterns/Granularity/Granularity.cs), next to the
-application-wide `AppError` union that 1.2 says to avoid.
+application-wide `AppError` union that 1.3 says to avoid.
 
-### 2.2 Matching at the HTTP edge (1.3, 1.5, 1.8)
+### 2.2 Matching at the HTTP edge (1.4, 1.6, 1.9)
 
 The endpoint maps every case to a response in one switch expression:
 
@@ -134,7 +156,7 @@ directly against `ChangeEmailResult` would not compile (CS8121), because the tim
 takes `(Failure)new TimedOut(…)`, since conversions do not chain (unions findings 2–4). Returning the
 union from the endpoint instead of mapping it would send a missing user to the client as a 200.
 
-### 2.3 Passing a lookup's errors up (1.4)
+### 2.3 Passing a lookup's errors up (1.5)
 
 Changing an email needs the user first, and it has no better answer than its own caller for a lookup
 that fails, so it widens the lookup's result:
@@ -158,7 +180,7 @@ The whole `Failure` family passes in one arm. Because both unions succeed with `
 could instead declare the mapping once on `ChangeEmailResult` as an implicit conversion and write
 `return got;`; it stays exhaustive (probes p22, p22b).
 
-### 2.4 Deciding what to retry (1.6)
+### 2.4 Deciding what to retry (1.7)
 
 The example decides that timeouts and unavailability are worth retrying and rejected credentials are
 not, as a switch over `Failure`:
@@ -178,7 +200,7 @@ compile until someone decides whether retrying it helps
 [`RetryPipelines.cs`](../src/ErrorHandling.Patterns/Consumers/RetryPipelines.cs),
 [`MessageDispositions.cs`](../src/ErrorHandling.Patterns/Consumers/MessageDispositions.cs)).
 
-### 2.5 Statuses as enums (1.7)
+### 2.5 Statuses as enums (1.8)
 
 Signing in can be refused for reasons that carry no data, and a sync succeeds in one of three ways;
 the example names each with an enum case
@@ -203,7 +225,7 @@ return result switch
 The `SignInRejected reason` arm covers every value the enum can hold, so the switch compiles without
 warnings; listing each value instead raises CS8524.
 
-### 2.6 A cached result (1.9)
+### 2.6 A cached result (1.10)
 
 A field of type `GetUserResult` starts as `default(GetUserResult)`, which holds no case, and an
 exhaustive switch over it throws `SwitchExpressionException` (unions finding 9). The example checks
@@ -215,6 +237,60 @@ var text = _cached.EnsureInitialized() switch { … };
 
 `EnsureInitialized()` and the escalation helper `Expect<T>()` are extension members on every union
 ([`UnionExtensions.cs`](../src/ErrorHandling.Patterns/Errors/UnionExtensions.cs)).
+
+### 2.7 A sync with several successes, shaped both ways (1.2)
+
+Syncing a user from an external directory can create the user, update it or find nothing to change,
+and can fail because the directory entry is invalid or a dependency failed. The example shapes those
+same outcomes both ways
+([`SyncOutcomes.cs`](../src/ErrorHandling.Patterns/Outcomes/SyncOutcomes.cs)).
+
+As one union, the three successes sit beside a single failure case:
+
+```csharp
+public union SyncFailed(InvalidEntry, Failure);
+public union SyncUserResult(Created, Updated, Unchanged, SyncFailed);
+
+return result switch
+{
+    Created c => $"created {c.User.Id}",
+    Updated u => $"updated {u.User.Id}: {string.Join(", ", u.ChangedFields)}",
+    Unchanged u => $"unchanged {u.User.Id}",
+    SyncFailed { Value: InvalidEntry e } => e.Message,
+    SyncFailed { Value: Failure f } => f.Message(),
+};
+
+bool succeeded = result is Created or Updated or Unchanged;   // names every success
+```
+
+As a success union and a failure union, the caller picks a side, then destructures it:
+
+```csharp
+public union SyncSucceeded(Created, Updated, Unchanged);
+public union SyncUserOutcome(SyncSucceeded, SyncFailed);
+
+return (SyncSucceeded)new Created(incoming);   // the cast picks the side
+
+return outcome switch
+{
+    SyncSucceeded s => s switch
+    {
+        Created c => $"created {c.User.Id}",
+        Updated u => $"updated {u.User.Id}: {string.Join(", ", u.ChangedFields)}",
+        Unchanged u => $"unchanged {u.User.Id}",
+    },
+    SyncFailed f => f switch
+    {
+        InvalidEntry e => e.Message,
+        Failure x => x.Message(),
+    },
+};
+
+bool succeeded = outcome is SyncSucceeded;     // one test, and a SyncSucceeded can be passed on alone
+```
+
+The single union reads more simply in each switch; the split pays off in code like a batch sync that
+collects every success into a `List<SyncSucceeded>` without caring which kind each was.
 
 ## 3. `Result<T, E>`: avoid as the general return type
 
@@ -236,7 +312,7 @@ var text = Find(id) switch
 
 Every error, domain errors included, sits one level down: each return needs a cast and each match
 goes two levels deep. Its selling point, chaining with `Bind`, needs one error type, so steps with
-different errors go through `MapError` first, which is the same widening switch as 1.4. A `Result`
+different errors go through `MapError` first, which is the same widening switch as 1.5. A `Result`
 earns its place as a helper local to a long pipeline of steps that share one error type, such as a
 parser, where `Bind` replaces a run of early returns:
 

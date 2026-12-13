@@ -180,7 +180,7 @@ Send(user!.Email);   // a missing user or a database failure becomes a NullRefer
 
 Good: when every outcome matters, handle each one, so a new outcome breaks the build until someone
 decides what it means; for unions that is an exhaustive switch expression
-([unions, 1.3](union-error-handling.md#13-match-with-switch-expressions-and-ignore-cases-only-by-decision)).
+([unions, 1.4](union-error-handling.md#14-match-with-switch-expressions-and-ignore-cases-only-by-decision)).
 When only success matters, say so in the code:
 
 ```csharp
@@ -254,7 +254,7 @@ if (got is not User user)
 
 Changing an email cannot proceed without the user and has no better answer than its caller, so it
 returns the failure as a value
-([unions, 1.4](union-error-handling.md#14-pass-errors-up-by-widening)).
+([unions, 1.5](union-error-handling.md#15-pass-errors-up-by-widening)).
 
 ## 9. Map every outcome at the edge
 
@@ -278,7 +278,7 @@ app.MapGet("/users/{id}", async (string id, IUserStore store, CancellationToken 
 ```
 
 Returning the result directly sends a missing user to the client as a 200
-([unions, 1.8](union-error-handling.md#18-map-a-union-to-a-transport-explicitly)).
+([unions, 1.9](union-error-handling.md#19-map-a-union-to-a-transport-explicitly)).
 
 ## 10. Retry transient values, not exceptions
 

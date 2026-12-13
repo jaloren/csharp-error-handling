@@ -151,7 +151,7 @@ close to where they start.
    analyzer enforces the ban yet.
 3. Code where a `default` union can enter (fields, arrays, generic `default`, deserialization) calls
    `EnsureInitialized()`, since finding 9 shows the compiler misses it; see
-   [default-union guards](union-error-handling.md#19-guard-against-the-default-union).
+   [default-union guards](union-error-handling.md#110-guard-against-the-default-union).
 
 ## Running the probes
 
