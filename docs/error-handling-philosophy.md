@@ -60,8 +60,15 @@ Use the simplest mechanism that still makes the failure impossible to overlook.
 1. **Absence is a nullable return.** A lookup whose only failure is "not there" returns a nullable
    value, because that is the C# convention for absent data. Nullable warnings are build errors in
    this repository, so a caller cannot use the result unchecked.
-2. **Try-methods are fine where they fit,** such as a parse or lookup whose only failure is
-   "couldn't" and whose caller doesn't need a reason. Choose one for that fit, not for speed.
+2. **A try-method is a good choice when all of these hold:**
+   - the operation is synchronous, since async methods cannot have `out` parameters;
+   - it can fail in only one way, and the caller does not need to know why, as with parsing a
+     string or looking up a key;
+   - failing is an ordinary outcome the caller expects to branch on.
+
+   When the caller needs the reason, when there is more than one way to fail, or when the operation
+   is async, return a type that lists the failures instead. Speed is not a reason to pick a
+   try-method.
 3. **For a run of similar steps, an object can remember the first failure.** Writing a file or
    building a document often takes many calls in a row. Rather than checking each one, the object
    stops doing work after the first failure and reports it once at the end. Use this only where
