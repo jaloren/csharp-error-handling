@@ -53,6 +53,10 @@ public class UnionSemanticsTests
         // in async methods and at assignment, and its switch stays exhaustiveness-checked.
         { "p22_implicit_widen", None, "UserNotFound { Id = x }\nTrue\nUserNotFound { Id = x }\nUserNotFound { Id = x }", null },
         { "p22b_implicit_widen_missing_case", ["CS8509"], "UserNotFound { Id = x }\nTrue\nUserNotFound { Id = x }\nUserNotFound { Id = x }", null },
+        // An explicit operator widens only where the call site writes the cast; leaving the cast
+        // off does not compile.
+        { "p23_explicit_widen", None, "UserNotFound { Id = x }\nTrue\nUserNotFound { Id = x }\nUserNotFound { Id = x }", null },
+        { "p23b_explicit_widen_no_cast", ["CS0266"], null, null },
     };
 
     [Theory]

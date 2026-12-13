@@ -65,9 +65,22 @@ cases, including ones added later, need no handling there; write one only where 
 
 No union converts to another, so passing a callee's errors into a caller's union takes an explicit
 mapping: a switch with one arm per callee case. The switch stops compiling when the callee gains a
-case the caller lacks. When several places widen the same pair of unions and every callee case,
-successes included, has a place in the caller's union, the mapping can live once on the caller's
-union as an implicit conversion.
+case the caller lacks.
+
+When several places widen the same pair of unions and every callee case, successes included, has a
+place in the caller's union, the mapping can live once on the caller's union as a conversion
+operator, and its switch stays exhaustive. The operator can be implicit or explicit:
+
+1. **Implicit** lets a call site write `return got;`. It reads cleanly but hides that anything was
+   mapped, so a reader cannot tell a widening from returning a value of the caller's own type.
+2. **Explicit** makes each call site write the cast, `return (ChangeEmailResult)got;`. The mapping is
+   still declared once, and every place it is applied is visible and searchable; leaving the cast off
+   does not compile.
+
+Prefer explicit when it matters that a reader sees errors being passed up, which this repository's
+philosophy says is a decision; implicit fits where the widening is routine and frequent. Either way,
+an operator must handle every callee case without throwing, so when a callee case has no place in the
+caller's union, such as a different success type, keep the switch at the call site instead.
 
 ### 1.6 Look inside a nested union explicitly
 
@@ -177,8 +190,27 @@ static ChangeEmailResult Widen(GetUserResult result) => result switch
 ```
 
 The whole `Failure` family passes in one arm. Because both unions succeed with `User`, the example
-could instead declare the mapping once on `ChangeEmailResult` as an implicit conversion and write
-`return got;`; it stays exhaustive (probes p22, p22b).
+could instead declare the mapping once on `ChangeEmailResult` as a conversion operator:
+
+```csharp
+public union ChangeEmailResult(User, UserNotFound, EmailTaken, Failure)
+{
+    public static explicit operator ChangeEmailResult(GetUserResult result) => result switch
+    {
+        User u => u,
+        UserNotFound e => e,
+        Failure f => f,
+    };
+}
+
+if (got is not User user)
+{
+    return (ChangeEmailResult)got;   // with `implicit` instead of `explicit`: return got;
+}
+```
+
+Both forms stay exhaustive, and the explicit one does not compile without the cast (probes p22,
+p22b, p23, p23b).
 
 ### 2.4 Deciding what to retry (1.7)
 
