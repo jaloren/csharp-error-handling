@@ -1,2 +1,4 @@
 !flake.nix
 !flake.lock
+bin/
+obj/
