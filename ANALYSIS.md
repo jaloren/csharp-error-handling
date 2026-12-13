@@ -1,17 +1,16 @@
 # Errors as values with C# 15 unions
 
-This document analyzes how to model an error domain in .NET 11 with C# 15 `union` types, treating
-errors a caller can handle as values and throwing only when nothing can handle the error. Every
-claim about compiler behavior is backed by a probe in
-[`tests/UnionSemantics.Tests/Probes`](tests/UnionSemantics.Tests/Probes), and
-`dotnet test` checks each probe against SDK 11.0.100's compiler.
+Errors a caller can handle are union values; code throws only when nothing can handle the error.
+Every claim below about compiler behavior is pinned by a probe in
+[`tests/UnionSemantics.Tests/Probes`](tests/UnionSemantics.Tests/Probes) (see
+[Running the probes](#running-the-probes)).
 
 ## Scope
 
 1. The code lives in one repository with one root solution. Its assemblies are consumed only by
    each other, so a union gaining a case may break the build; that is the desired outcome.
-2. The design is general-purpose and not tied to one business domain. It must serve REST APIs,
-   background workers, code that launches subprocesses, and retries through Polly.
+2. The design is general-purpose and must serve REST APIs, background workers, code that launches
+   subprocesses, and retries through Polly.
 
 ## What is a value and what is thrown
 
@@ -27,12 +26,10 @@ claim about compiler behavior is backed by a probe in
 Cancellation stays an exception because ASP.NET Core, hosted services, Polly and every awaited
 BCL API signal it by throwing; converting it to a value would mean catching it at every await.
 
-Two parts of the system already report failure as data:
-
-1. Polly v8 retries on returned values as well as exceptions:
-   `ShouldHandle = new PredicateBuilder<TResult>().HandleResult(r => ...)`.
-2. A subprocess reports failure through its exit code, stderr and timeouts. Only a failure to start
-   (`Win32Exception`) or cancellation arrives as an exception, and the adapter converts the former.
+Polly v8 retries on returned values as well as exceptions
+(`ShouldHandle = new PredicateBuilder<TResult>().HandleResult(r => ...)`). A subprocess reports
+failure through its exit code, stderr and timeouts; only a failure to start (`Win32Exception`),
+which the adapter converts, or cancellation arrives as an exception.
 
 ## How C# 15 unions behave
 
@@ -63,97 +60,86 @@ The probes below use `union A(X, Y); union B(A, Z); union C(X, Y, Z);`.
 
 ### Why unions behave this way
 
-Most of these limits follow from one design choice: C# 15 unions are a compiler-only feature with
-no runtime support. A union is an ordinary named struct holding a single `object? Value`, and its
+Most of these limits follow from one design choice: unions are a compiler-only feature with no
+runtime support. A union is an ordinary named struct holding a single `object? Value`, and its
 conversions are modeled on user-defined conversion operators
 ([LDM 2026-02-04](https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-02-04.md)).
 The rest are C# rules that predate unions.
 
-Each reason below is tagged by its source: **[spec]** is stated in the
+Tags: **[spec]** is stated in the
 [feature specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions),
-the LDM notes or a language-team member; **[C# rule]** is an existing language or runtime rule that
-unions inherit; **[inference]** is reasoning that no source states.
+the LDM notes or by a language-team member; **[C# rule]** is an existing language or runtime rule;
+**[inference]** is reasoning no source states.
 
-1. **No chaining (finding 2).**
+1. **No chaining (findings 2 and 14).**
    - [spec] "A union conversion is not itself a standard implicit conversion. It may therefore
-      not participate in a user-defined implicit conversion or another union conversion."
-   - [C# rule] C# allows at most one user-defined conversion in a conversion chain, and union
-      conversions follow the same model.
-   - [inference] Chaining would make conversion lookup a search over a graph of conversions, with
-      ambiguity when two paths reach the same type.
+     not participate in a user-defined implicit conversion or another union conversion." A
+     `Result`'s `implicit operator` is such a user-defined conversion, hence finding 14.
+   - [C# rule] C# allows at most one user-defined conversion in a conversion chain.
+   - [inference] Chaining would turn conversion lookup into a graph search, ambiguous when two
+     paths reach the same type.
 2. **No look-through for type patterns (finding 3).**
-   - [spec] A type pattern on a union is equivalent to `{ Value: T }`, and is an error unless `T`
-      is pattern-compatible with at least one case type. `B.Value` holds a boxed `A`, never an `X`,
-      and `X` is compatible with neither `A` nor `Z`.
-   - [spec] The LDM discussed nested unions without deciding on flattening: "while we did not
-      reach a decision, several ideas emerged"
-      ([LDM 2025-08-13](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-08-13.md)).
-   - [inference] Implicit flattening would conflict with matching the nested union itself (an
-      `A a =>` arm) and make a pattern's meaning depend on how deeply types nest.
+   - [spec] A type pattern on a union means `{ Value: T }` and is an error unless `T` is
+     pattern-compatible with some case type. `B.Value` holds a boxed `A`, never an `X`, and `X` is
+     compatible with neither `A` nor `Z`.
+   - [spec] The LDM discussed flattening nested unions without reaching a decision
+     ([LDM 2025-08-13](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-08-13.md)).
+   - [inference] Flattening would conflict with matching the nested union itself (an `A a =>` arm)
+     and make a pattern's meaning depend on nesting depth.
 3. **No union-to-union widening (finding 5).**
    - [spec] A union conversion exists only from a case type into its own union, and `A` and `C`
-      are unrelated nominal structs. The LDM chose nominal unions partly so they need "no `is-a`
-      relationship that would either leak through or need runtime support"
-      ([LDM 2025-06-25](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-06-25.md)).
-   - [spec] A structural subtyping model would be "a new kind of subtyping that doesn't play
-      nicely across assemblies" without runtime support (community reply in
-      [discussion #9663](https://github.com/dotnet/csharplang/discussions/9663)).
+     are unrelated nominal structs. The LDM chose nominal unions partly so they need "no `is-a`
+     relationship that would either leak through or need runtime support"
+     ([LDM 2025-06-25](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-06-25.md)).
    - [spec] A union-to-union conversion would be language-level only, so it could not convert
-      containers such as `IEnumerable<A>` to `IEnumerable<C>`: "We have not yet defined any
-      conversion rules between similar union types" (Matt Warren in #9663, October 2025).
+     `IEnumerable<A>` to `IEnumerable<C>`: "We have not yet defined any conversion rules between
+     similar union types" (Matt Warren in
+     [discussion #9663](https://github.com/dotnet/csharplang/discussions/9663), October 2025). A
+     community reply there adds that structural subtyping without runtime support "doesn't play
+     nicely across assemblies".
    - [spec] Subset-to-superset conversion is wanted but not designed: "It is absolutely _not_ off
-      the table … we haven't focused on it yet" (Cyrus Najmabadi in #9663, June 2026).
+     the table … we haven't focused on it yet" (Cyrus Najmabadi in #9663, June 2026).
 4. **No narrowing cast (finding 7).**
-   - [spec] "There are no explicit union conversions beyond the implicit union conversions." The
-      spec gives no reason.
+   - [spec] "There are no explicit union conversions beyond the implicit union conversions." No
+     reason is given.
    - [inference] A narrowing cast can fail and would have to throw, while
-      `c switch { X x => (A)x, … }` already narrows with a compile-time check. Conversions are
-      also built from the target union's constructors, and nothing on a union converts out of it.
+     `c switch { X x => (A)x, … }` narrows with a compile-time check. Conversions are built from the
+     target union's constructors, and nothing on a union converts out of it.
 5. **No exhaustiveness check on switch statements (finding 8).**
    - [C# rule] Switch statements were never checked for exhaustiveness, over enums or anything
-      else, and the union spec does not mention them.
-   - [C# rule] A switch expression must produce a value, so an unmatched input has to throw, and
-      the compiler warns (CS8509) because that throw is reachable. A switch statement that
-      matches nothing does nothing, which is legal.
-   - [inference] Adding the check to switch statements would break existing code that omits
-      cases on purpose.
+     else, and the union spec does not mention them. A switch expression must produce a value, so
+     an unmatched input has to throw, and CS8509 warns that the throw is reachable; a switch
+     statement that matches nothing does nothing.
+   - [inference] Checking switch statements would break code that omits cases on purpose.
 6. **`default` slips past nullable analysis (finding 9).**
    - [C# rule] Every .NET struct has a zero-initialized default that the runtime produces for
-      fields, array elements and `default(T)`, and no language rule can prevent it.
-   - [spec] The spec accepts this: `Value` "always evaluates to null or to a value of a case type.
-      That is true even for the default value of the union type."
-   - [spec] `Value`'s null state is "not null" when every case type is non-nullable. That spares
-      every switch a `null` arm and leaves `default` as a hole flow analysis cannot see, the same
-      trade-off as `ImmutableArray<T>`.
+     fields, array elements and `default(T)`.
+   - [spec] `Value` "always evaluates to null or to a value of a case type. That is true even for
+     the default value of the union type." Its null state is "not null" when every case type is
+     non-nullable, which spares every switch a `null` arm and leaves `default` invisible to flow
+     analysis, the same trade-off as `ImmutableArray<T>`.
    - [spec] Unions are structs for compactness: "Union values only contain a single field."
 7. **Ambiguity when type arguments coincide (finding 10).**
-   - [spec] Conversions come from the union's constructors. `R<string, string>` has two
-      `R(string)` constructors, and an ambiguous union conversion is an error.
+   - [spec] Conversions come from the union's constructors, so `R<string, string>` has two
+     `R(string)` constructors and the conversion is ambiguous.
    - [C# rule] Any generic type with `M(T)` and `M(E)` has the same ambiguity. Inside generic
-      code `T` and `E` are distinct, so the conversion binds to the `T` constructor.
+     code `T` and `E` are distinct, so the conversion binds to the `T` constructor.
 8. **No `Task<A>` to `Task<B>` (finding 11).**
    - [C# rule] .NET supports variance only on interfaces and delegates, and only over reference
-      types. `Task<T>` is a class and a union is a struct.
-9. **Two hops in a `Result` (finding 14).**
-   - [spec] This is the chaining rule again: the `Result`'s `implicit operator` is a user-defined
-      conversion, and a union conversion may not feed into one.
-10. **Boxing (finding 15).**
-    - [spec] A union declaration "uses a single object reference for storing its `Value`" and
-       boxes value-type cases on entry, with the intent "to cover the vast majority of use cases
-       quite nicely." A hand-written `[Union]` type with `HasValue` and `TryGetValue` can avoid
-       boxing.
-    - [inference] A non-boxing layout needs a field per value-type case, because the CLR forbids
-       overlapping a reference field with value fields, so every union would grow with its
-       largest cases.
-
-Widening in this codebase is therefore a hand-written exhaustive switch, and a later C# version
-may add a language-level conversion.
+     types. `Task<T>` is a class and a union is a struct.
+9. **Boxing (finding 15).**
+   - [spec] A union declaration "uses a single object reference for storing its `Value`", with the
+     intent "to cover the vast majority of use cases quite nicely." A hand-written `[Union]` type
+     with `HasValue` and `TryGetValue` can avoid boxing.
+   - [inference] A non-boxing layout needs a field per value-type case, because the CLR forbids
+     overlapping a reference field with value fields, so every union would grow with its largest
+     cases.
 
 ## Shape of success and failure
 
 A `Result<T, E>` whose `E` is a per-operation error union is itself a union nested in a union.
-Both a flat union and a `Result` therefore face the same widening cost at every call boundary
-where the caller's set of cases differs from the callee's.
+Both a flat union and a `Result` therefore pay the same widening cost at every call boundary where
+the caller's cases differ from the callee's.
 
 | | Flat union with success as a case | `Result<T, E>` with an error union |
 |---|---|---|
@@ -186,8 +172,8 @@ generic `Bind`/`Map`, does not outweigh a second pattern level and a cast on eve
    plus one shared `Failure` union for infrastructure and cross-cutting kinds, embedded as a single
    case, as in `union PlaceOrderResult(Order, OutOfStock, CustomerNotFound, Failure)`. A `Failure`
    then propagates in one line, `if (r is Failure f) return f;`, and only domain cases need mapping.
-2. **Chaining.** How a sequence of fallible calls reads: early returns, or helpers.
-3. **Async.** Whether `Task<U>` / `ValueTask<U>` everywhere needs any helpers.
+2. **Chaining.** Early returns or helpers for a sequence of fallible calls.
+3. **Async.** Whether `Task<U>` / `ValueTask<U>` needs any helpers.
 4. **Exceptions from code we don't own.** Where BCL, EF, HttpClient and process exceptions become
    values.
 5. **Error payload.** What each case carries: code, message, structured context.
@@ -196,21 +182,14 @@ generic `Bind`/`Map`, does not outweigh a second pattern level and a cast on eve
 
 ## Running the probes
 
-Inside the dev shell (direnv or `nix develop`), run `dotnet test` at the repository root. Each
-probe is a standalone program, and several must fail to compile, so the test project does not
-compile them into its assembly. `UnionSemanticsTests` compiles each one in memory with Roslyn
-5.12.0, the compiler SDK 11.0.100 ships, asserts the diagnostic IDs it raises, and for a probe that
-compiles, runs it and asserts its output and any exception. To run one probe:
-`dotnet test --filter "DisplayName~p02_transitive_conv"`.
+In the dev shell (direnv or `nix develop`), run `dotnet test` at the repository root. Several
+probes must fail to compile, so the test project excludes them from its own build;
+`UnionSemanticsTests` compiles each in memory with Roslyn 5.12.0, the compiler SDK 11.0.100 ships,
+asserts its diagnostic IDs, and runs each one that compiles to assert its output and any
+exception. To run one probe: `dotnet test --filter "DisplayName~p02_transitive_conv"`.
 
-## Sources
+## Further reading
 
 1. [Union types reference](https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/union)
-2. [C# 15 unions feature specification](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-15.0/unions)
-3. [Explore union types in C# 15](https://devblogs.microsoft.com/dotnet/csharp-15-union-types/)
-4. [Unions and closed hierarchies in ASP.NET Core](https://devblogs.microsoft.com/dotnet/unions-and-closed-hierarchies-in-aspnetcore/)
-5. [csharplang discussion #9663: Unions](https://github.com/dotnet/csharplang/discussions/9663)
-6. [LDM 2025-06-25](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-06-25.md),
-   [LDM 2025-09-10](https://github.com/dotnet/csharplang/blob/main/meetings/2025/LDM-2025-09-10.md),
-   [LDM 2026-02-04](https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-02-04.md),
-   [LDM 2026-10-12](https://github.com/dotnet/csharplang/blob/main/meetings/2026/LDM-2026-10-12.md)
+2. [Explore union types in C# 15](https://devblogs.microsoft.com/dotnet/csharp-15-union-types/)
+3. [Unions and closed hierarchies in ASP.NET Core](https://devblogs.microsoft.com/dotnet/unions-and-closed-hierarchies-in-aspnetcore/)
